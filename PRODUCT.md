@@ -37,8 +37,9 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
 - **Who can spend the key:** only callers that send `Authorization: Bearer <DOC_ASSISTANT_ACCESS_TOKEN>`
   (the server token must be at least 24 characters; compared in constant time). Everyone else, and
   everyone when the token is unset or short, gets demo mode.
-- **Spend bounds:** live requests are limited per client IP (default 10/minute) and per instance per
-  UTC day (default 200 uploads + queries). Invalid limit values stop live requests (fail closed).
+- **Spend bounds:** live requests are limited per client IP (default 10/minute) and per SQLite
+  budget database per UTC day (default 200 uploads and queries). Reservations are recorded before
+  provider work. Invalid limit values and unavailable budget storage stop live requests with HTTP 503.
   The per-query cost shown is an estimate from list prices, not billing data.
 - **Demo mode / fallback:** no provider call. A local hashed-keyword index (separate from the live
   one) returns the best-matching passage verbatim with its citation, cost 0. When live mode is
@@ -52,8 +53,8 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
 
 ## Limits
 
-- Everything is in process memory: documents, the index and rate-limit counters are lost on restart
-  and are per instance.
+- Documents, indexes, and demo rate-limit counters are in process memory. Live rate-limit and
+  daily counters persist on the same writable local SQLite volume across process restarts.
 - One shared live knowledge base: every token holder sees every live upload (no tenants, no
   per-user access control).
 - Demo retrieval is lexical, not semantic: paraphrases often return "not found". Its cut-off was

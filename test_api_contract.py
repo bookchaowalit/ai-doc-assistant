@@ -2,6 +2,8 @@
 
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -27,7 +29,15 @@ class APIContractTests(unittest.TestCase):
     """Live-mode contract (token holder); the provider itself is always mocked or unset."""
 
     def setUp(self):
-        env = patch.dict(os.environ, {"DOC_ASSISTANT_ACCESS_TOKEN": TOKEN})
+        budget_dir = TemporaryDirectory()
+        self.addCleanup(budget_dir.cleanup)
+        env = patch.dict(
+            os.environ,
+            {
+                "DOC_ASSISTANT_ACCESS_TOKEN": TOKEN,
+                "DOC_ASSISTANT_BUDGET_DB": str(Path(budget_dir.name) / "budget.sqlite3"),
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         main.reset_runtime_state()

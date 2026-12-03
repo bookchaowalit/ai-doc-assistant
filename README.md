@@ -37,12 +37,20 @@ The provider key is never spent for anonymous callers.
 | `DOC_ASSISTANT_ACCESS_TOKEN` | unset | Shared secret, at least 24 characters. Callers sending `Authorization: Bearer <token>` get live mode; everyone else gets demo mode. Unset or short = nobody gets live mode. |
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | 10 | Live requests per client IP per minute (429 + `Retry-After` above it). |
 | `DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE` | 30 | Demo requests per client IP per minute. |
-| `DOC_ASSISTANT_DAILY_REQUEST_CAP` | 200 | Live uploads + queries per UTC day for the whole instance. An invalid value stops live requests (503). |
+| `DOC_ASSISTANT_DAILY_REQUEST_CAP` | 200 | Live uploads + queries per UTC day across workers using the same budget file. An invalid value stops live requests (503). |
+| `DOC_ASSISTANT_BUDGET_DB` | `chroma-data/live-budget.sqlite3` next to the app | SQLite budget file on a writable local disk. Relative paths resolve from the app directory. Create the parent directory for a custom path before starting. |
 | `DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP` | unset | Set to `1` for direct loopback HTTP development. Hosted demo uploads require HTTPS. |
 | `SENTRY_DSN` | unset | Error reporting; off when unset. |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:8000` | Comma-separated allowed origins. |
 
-Counters live in process memory and reset on restart. The web UI at `/` runs in demo mode.
+Before provider work, a live upload or query reserves both its per-client UTC-minute allowance
+and its shared UTC-day allowance in one SQLite transaction. Accepted attempts count even when the
+provider later fails. A busy, corrupt or unavailable budget returns 503 before provider work. The
+database stores counter windows and daily keyed client hashes. Live counters survive restarts on
+the same local volume. A multi-host deployment needs a central budget service. [SQLite transactions](https://www.sqlite.org/lang_transaction.html) · [SQLite network filesystem limitations](https://www.sqlite.org/useovernet.html)
+
+Demo rate limiting uses separate process-local counters. At capacity, a new client receives 429
+until a slot expires. The web UI at `/` runs in demo mode.
 Each demo browser gets a separate index when its first non-empty upload succeeds. The process
 supports 32 active demo sessions and 2,000 demo chunks in total. A full demo returns HTTP 507.
 A session expires an hour after creation. Expired indexes are deleted on the next demo request,
