@@ -9,6 +9,8 @@ const { chromium } = require('playwright');
   const html = fs.readFileSync(process.env.UI_HTML_PATH || path.join(__dirname, 'static/index.html'));
   const marker = '<img src=x onerror="window.__injected=true">';
   let queries = 0;
+  let uploads = 0;
+  let completeUpload;
   let pendingResponse;
   let response = { answer: marker, sources: [{ source: marker, chunk_id: marker }],
     latency_ms: 1, cost_usd: 0, grounded: true };
@@ -30,6 +32,15 @@ const { chromium } = require('playwright');
     if (req.url === '/stats') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ total_documents: 1, total_chunks: 1 }));
+    }
+    if (req.url === '/upload') {
+      uploads++;
+      req.resume();
+      completeUpload = () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ chunks_created: 1 }));
+      };
+      return;
     }
     res.writeHead(404);
     res.end();
@@ -59,6 +70,16 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#chat').getAttribute('role'), 'log');
     assert.equal(await page.locator('#chat').getAttribute('aria-live'), 'polite');
     assert.equal(await page.getByLabel('คำถาม').count(), 1, 'Question input has an accessible label');
+    const input = page.locator('#file-input');
+    await input.setInputFiles({ name: 'fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('Fixture document.') });
+    await page.waitForFunction(() => document.querySelector('#file-input').disabled);
+    await input.dispatchEvent('change');
+    for (let i = 0; !completeUpload && i < 100; i++) await new Promise(r => setTimeout(r, 10));
+    assert.ok(completeUpload, 'Upload did not reach HTTP fixture');
+    completeUpload();
+    await page.waitForFunction(() => !document.querySelector('#file-input').disabled);
+    assert.equal(uploads, 1, 'Only one upload can be started before the browser session is established');
+
     await page.locator('#question').fill(marker);
     await page.locator('#send-btn').click();
     await page.waitForFunction(() => document.querySelector('#send-btn').disabled);
