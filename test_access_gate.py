@@ -6,6 +6,8 @@ All tests are offline: the live engine is mocked, no OpenAI request is made.
 
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -29,6 +31,8 @@ LIVE_RESULT = {
 
 class AccessGateTests(unittest.TestCase):
     def setUp(self) -> None:
+        budget_dir = TemporaryDirectory()
+        self.addCleanup(budget_dir.cleanup)
         env = patch.dict(
             os.environ,
             {
@@ -36,6 +40,7 @@ class AccessGateTests(unittest.TestCase):
                 "DOC_ASSISTANT_ACCESS_TOKEN": TOKEN,
                 "DOC_ASSISTANT_DAILY_REQUEST_CAP": "100",
                 "DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE": "100",
+                "DOC_ASSISTANT_BUDGET_DB": str(Path(budget_dir.name) / "budget.sqlite3"),
             },
         )
         env.start()

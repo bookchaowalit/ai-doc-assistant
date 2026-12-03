@@ -46,6 +46,7 @@ related: 02-architecture.md, 04-runbook.md, 07-test-uat.md
 - ข้อมูลที่อนุญาต: เอกสารสังเคราะห์ใน repository เท่านั้น (RULE-001, data classification)
 - ดัชนี demo อยู่ในหน่วยความจำและใช้ cookie เฉพาะ host แบบ Secure, HttpOnly และ SameSite=Strict ผ่าน HTTPS การทดสอบ HTTP ต้องเปิดโหมด loopback โดยระบุและเชื่อมต่อจากที่อยู่ loopback
 - Session demo หมดอายุหนึ่งชั่วโมงหลังสร้าง คอลเลกชันหมดอายุจะถูกลบเมื่อมีคำขอ demo ถัดไป ทุก session หายเมื่อ process เริ่มใหม่
+- ตัวนับ live จองโควตาใน SQLite ก่อนเรียก provider และเก็บยอด UTC-day กับตัวนับรายนาทีด้วย keyed hash ของผู้เรียกในแต่ละวัน SQLite ไม่เก็บ IP ดิบ เอกสาร คำถาม หรือ token ตัวนับรายนาทีหมดอายุจะถูกลบเมื่อมีการจองครั้งถัดไป
 - การส่งเนื้อหาเอกสารไปยัง OpenAI ต้องผ่านการทบทวนเงื่อนไข provider/region ก่อน (T-07) — **[ต้องยืนยัน]**
 - โค้ดปัจจุบันไม่เก็บ log คำถาม/คำตอบแบบถาวร; ต้องกำหนด retention ก่อนใช้กับข้อมูลจริง (`data-access-retention.md`)
 
@@ -56,7 +57,7 @@ related: 02-architecture.md, 04-runbook.md, 07-test-uat.md
 
 ## 5. Backup / DR
 
-- ปัจจุบันไม่มี — ข้อมูลอยู่ใน memory (`DEMO_ONLY`)
+- เอกสารและดัชนีอยู่ใน memory (`DEMO_ONLY`) ตัวนับ live คงอยู่เมื่อ worker เริ่มใหม่และใช้ volume SQLite เดิม การกู้ volume จริงยังต้องทดสอบ
 - แผน: durable vector/object store + backup/restore ตาม `AI-DOC-ASSISTANT-DURABLE-DATA-PLAN.md` และ `operations/runbooks/STAGING-DATA-BACKUP-RESTORE.md`; restore drill ยังไม่รัน
 
 ## การอนุมัติ

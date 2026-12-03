@@ -12,6 +12,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -56,7 +57,7 @@ limit_store = MemoryCounterStore()
 
 
 def reset_runtime_state() -> None:
-    """Clear rate-limit counters and the demo index (used by tests)."""
+    """Clear in-process demo state for tests."""
     global limit_store
     limit_store = MemoryCounterStore()
     demo_sessions.reset()
@@ -79,10 +80,14 @@ def _demo_cookie(request: Request) -> tuple[str, bool]:
     return "__Host-doc_assistant_demo", True
 
 
-def _admit(request: Request, authorization: str | None) -> AccessMode:
+async def _admit(request: Request, authorization: str | None) -> AccessMode:
     """Resolve the caller's mode and enforce the rate limit and daily cap before any work."""
     mode = access_mode(authorization)
-    decision = check_limits(limit_store, _client_id(request), mode, os.environ, time.time())
+    client = _client_id(request)
+    if mode == "live":
+        decision = await run_in_threadpool(check_limits, limit_store, client, mode, os.environ, clock=time.time)
+    else:
+        decision = check_limits(limit_store, client, mode, os.environ, clock=time.time)
     if not decision.ok:
         headers = {"Retry-After": str(decision.retry_after)} if decision.retry_after else None
         raise HTTPException(status_code=decision.status, detail=decision.detail, headers=headers)
@@ -143,7 +148,7 @@ async def upload_document(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """Upload and process a document"""
-    mode = _admit(request, authorization)
+    mode = await _admit(request, authorization)
     cookie, secure = _demo_cookie(request)
     if mode == "demo" and secure and request.url.scheme != "https":
         raise HTTPException(status_code=400, detail="Use HTTPS to upload demo documents")
@@ -225,7 +230,7 @@ async def query_knowledge_base(
     authorization: str | None = Header(default=None),
 ) -> QueryResponse:
     """Ask a question and get an answer with citations"""
-    mode = _admit(request, authorization)
+    mode = await _admit(request, authorization)
     response.headers["Cache-Control"] = "private, no-store"
     try:
         if mode == "live":

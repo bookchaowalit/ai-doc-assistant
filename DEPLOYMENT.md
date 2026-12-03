@@ -73,6 +73,17 @@ The container listens on port 8000. Serve demo uploads through HTTPS. If TLS ter
 at a proxy, restrict the forwarded headers to trusted proxy addresses and make sure the app
 receives the original HTTPS scheme. [FastAPI proxy configuration](https://fastapi.tiangolo.com/advanced/behind-a-proxy/)
 
+The `rag-data` volume in the example keeps the default live budget file across container
+replacement. It must be writable by the container's UID 65532. Mount the same local volume for
+workers that share a provider allowance. Review the budget storage plan before enabling live mode
+across hosts. To start counting from the correct baseline when replacing the older in-memory
+limiter, cut over at the UTC day boundary. When rolling back to the old limiter, keep live access
+paused until the next UTC day if the previous counters cannot be carried forward.
+
+If a clock correction makes the host time earlier than a recorded budget window, live admission
+returns 503. Verify the UTC clock and reconcile the recorded window against provider usage before
+resuming live requests. Preserve the budget file during that investigation.
+
 ---
 
 ## Environment Variables
@@ -81,7 +92,8 @@ receives the original HTTPS scheme. [FastAPI proxy configuration](https://fastap
 |----------|----------|-------------|
 | `OPENAI_API_KEY` | Live mode only | OpenAI API key. Without it the app still runs in demo mode. |
 | `DOC_ASSISTANT_ACCESS_TOKEN` | Live mode only | Shared secret (>= 24 chars) callers send as `Authorization: Bearer ...`. Without it nobody can spend the OpenAI key. |
-| `DOC_ASSISTANT_DAILY_REQUEST_CAP` | No (200) | Live uploads + queries per UTC day; invalid value stops live requests. |
+| `DOC_ASSISTANT_DAILY_REQUEST_CAP` | No (200) | Live uploads and queries per UTC day across processes using the same budget file. Invalid values stop live requests. |
+| `DOC_ASSISTANT_BUDGET_DB` | No | Defaults to `chroma-data/live-budget.sqlite3` next to the app. A custom path needs a writable, pre-provisioned directory on a local volume. |
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | No (10) | Live requests per client IP per minute. |
 | `DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE` | No (30) | Demo requests per client IP per minute. |
 | `DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP` | No | Local development only. Keep unset for hosted deployments. |

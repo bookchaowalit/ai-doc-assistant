@@ -58,7 +58,8 @@ Python 3.11 (Docker image `python:3.11-slim`), FastAPI ≥0.115, uvicorn, Chroma
 
 | Store | สถานะ | หมายเหตุ |
 |---|---|---|
-| ChromaDB collection `knowledge_base` | in-memory (`chromadb.Client()`) | หายเมื่อ restart; disk `/app/chroma-data` ใน `render.yaml`/Dockerfile ยังไม่ถูกใช้โดยโค้ด |
+| ChromaDB collections | in-memory (`chromadb.Client()`) | เก็บเอกสารและดัชนีชั่วคราว ข้อมูลหายเมื่อ process เริ่มใหม่ |
+| Live request budget | SQLite บน local volume | บันทึกโควตารายนาทีและรายวันใน transaction เดียว ใช้ `/app/chroma-data/live-budget.sqlite3` เป็นค่าเริ่มต้นใน container |
 | ไฟล์อัปโหลด | temp file ลบทันทีหลังประมวลผล | ไม่เก็บต้นฉบับ |
 | Staging (แผน) | Postgres + pgvector หรือ Qdrant, object storage S3-compatible | placeholder, `deploymentEnabled: false` |
 
