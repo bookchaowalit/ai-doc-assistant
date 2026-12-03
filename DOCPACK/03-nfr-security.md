@@ -32,7 +32,7 @@ related: 02-architecture.md, 04-runbook.md, 07-test-uat.md
 
 | ควบคุม | สถานะ | อ้างอิง threat |
 |---|---|---|
-| Authentication/authorization | **ไม่มี** — ทุก endpoint เปิด | T-01 (Open) |
+| Authentication/authorization | โหมด live ใช้ bearer token ร่วมกัน โหมด demo แยกดัชนีตาม session ของเบราว์เซอร์ | T-01 ยังเปิดสำหรับการแบ่งสิทธิ์รายผู้ใช้ live |
 | CORS | allow-list จาก `CORS_ALLOW_ORIGINS` (ค่า default `http://localhost:8000`), `allow_credentials=True` | T-02 — แก้บางส่วนใน `815d8e7` |
 | Upload | ชื่อไฟล์ต้องไม่มี path, นามสกุล allow-list `.pdf/.docx/.txt`, ≤10 MiB (HTTP 413), temp file สุ่มและลบใน `finally` | T-05, T-06 |
 | Prompt injection | context ห่อด้วย delimiter + system instruction ห้ามทำตามคำสั่งในเอกสาร; มี `test_prompt_injection_boundary.py` | T-04 (Open จนกว่าจะประเมินกับ provider) |
@@ -44,6 +44,8 @@ related: 02-architecture.md, 04-runbook.md, 07-test-uat.md
 ## 3. Privacy / PDPA
 
 - ข้อมูลที่อนุญาต: เอกสารสังเคราะห์ใน repository เท่านั้น (RULE-001, data classification)
+- ดัชนี demo อยู่ในหน่วยความจำและใช้ cookie เฉพาะ host แบบ Secure, HttpOnly และ SameSite=Strict ผ่าน HTTPS การทดสอบ HTTP ต้องเปิดโหมด loopback โดยระบุและเชื่อมต่อจากที่อยู่ loopback
+- Session demo หมดอายุหนึ่งชั่วโมงหลังสร้าง คอลเลกชันหมดอายุจะถูกลบเมื่อมีคำขอ demo ถัดไป ทุก session หายเมื่อ process เริ่มใหม่
 - การส่งเนื้อหาเอกสารไปยัง OpenAI ต้องผ่านการทบทวนเงื่อนไข provider/region ก่อน (T-07) — **[ต้องยืนยัน]**
 - โค้ดปัจจุบันไม่เก็บ log คำถาม/คำตอบแบบถาวร; ต้องกำหนด retention ก่อนใช้กับข้อมูลจริง (`data-access-retention.md`)
 

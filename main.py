@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from access import AccessMode, access_mode
-from demo_engine import DemoKnowledgeBaseFull, DemoRAGEngine
+from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSessionStore
 from document_processor import DocumentProcessor
 from limits import MemoryCounterStore, check_limits
 from observability import init_sentry
@@ -48,11 +48,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize engines. `rag_engine` (OpenAI) serves only token holders; `demo_engine` serves
-# everyone else from a separate local index and never calls a provider (see access.py).
+# The OpenAI index is shared by token holders. Each demo browser has a separate local collection.
 doc_processor = DocumentProcessor()
 rag_engine = RAGEngine()
-demo_engine = DemoRAGEngine()
+demo_sessions = DemoSessionStore()
 limit_store = MemoryCounterStore()
 
 
@@ -60,21 +59,34 @@ def reset_runtime_state() -> None:
     """Clear rate-limit counters and the demo index (used by tests)."""
     global limit_store
     limit_store = MemoryCounterStore()
-    demo_engine.reset()
+    demo_sessions.reset()
 
 
 def _client_id(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _admit(request: Request, authorization: str | None) -> tuple[AccessMode, RAGEngine]:
+def _demo_cookie(request: Request) -> tuple[str, bool]:
+    loopback = {"127.0.0.1", "::1"}
+    if (
+        os.getenv("DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP") == "1"
+        and request.url.scheme == "http"
+        and request.url.hostname in loopback | {"localhost"}
+        and request.client is not None
+        and request.client.host in loopback
+    ):
+        return "doc_assistant_demo_local", False
+    return "__Host-doc_assistant_demo", True
+
+
+def _admit(request: Request, authorization: str | None) -> AccessMode:
     """Resolve the caller's mode and enforce the rate limit and daily cap before any work."""
     mode = access_mode(authorization)
     decision = check_limits(limit_store, _client_id(request), mode, os.environ, time.time())
     if not decision.ok:
         headers = {"Retry-After": str(decision.retry_after)} if decision.retry_after else None
         raise HTTPException(status_code=decision.status, detail=decision.detail, headers=headers)
-    return mode, (rag_engine if mode == "live" else demo_engine)
+    return mode
 
 
 class QueryRequest(BaseModel):
@@ -126,11 +138,16 @@ async def readyz():
 @app.post("/upload")
 async def upload_document(
     request: Request,
+    response: Response,
     file: UploadFile = File(...),  # noqa: B008 - FastAPI dependency marker, evaluated by FastAPI per request
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """Upload and process a document"""
-    mode, engine = _admit(request, authorization)
+    mode = _admit(request, authorization)
+    cookie, secure = _demo_cookie(request)
+    if mode == "demo" and secure and request.url.scheme != "https":
+        raise HTTPException(status_code=400, detail="Use HTTPS to upload demo documents")
+    response.headers["Cache-Control"] = "private, no-store"
     filename = file.filename or ""
     extension = Path(filename).suffix.lower()
     if not filename or Path(filename).name != filename or "/" in filename or "\\" in filename:
@@ -153,7 +170,20 @@ async def upload_document(
 
         # Generate embeddings and store
         try:
-            engine.ingest_chunks(result["chunks"])
+            if mode == "live":
+                rag_engine.ingest_chunks(result["chunks"])
+            else:
+                token = demo_sessions.ingest(request.cookies.get(cookie), result["chunks"])
+                if token is not None:
+                    response.set_cookie(
+                        cookie,
+                        token,
+                        max_age=DEMO_SESSION_SECONDS,
+                        path="/",
+                        secure=secure,
+                        httponly=True,
+                        samesite="strict",
+                    )
         except DemoKnowledgeBaseFull as exc:
             raise HTTPException(status_code=507, detail="The demo knowledge base is full. Try again later.") from exc
         except RuntimeError as exc:
@@ -174,11 +204,11 @@ async def upload_document(
     except HTTPException:
         raise
     except (UnicodeDecodeError, ValueError) as exc:
-        logger.warning("Rejected document %s: %s", filename, exc)
+        logger.warning("Rejected document (%s)", type(exc).__name__)
         raise HTTPException(status_code=422, detail="Document could not be processed") from exc
-    except Exception as e:
-        logger.exception("Document processing failed for %s", filename)
-        raise HTTPException(status_code=500, detail="Document processing failed") from e
+    except Exception as exc:
+        logger.error("Document processing failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Document processing failed") from exc
     finally:
         if temp_path:
             try:
@@ -191,12 +221,18 @@ async def upload_document(
 async def query_knowledge_base(
     body: QueryRequest,
     request: Request,
+    response: Response,
     authorization: str | None = Header(default=None),
 ) -> QueryResponse:
     """Ask a question and get an answer with citations"""
-    mode, engine = _admit(request, authorization)
+    mode = _admit(request, authorization)
+    response.headers["Cache-Control"] = "private, no-store"
     try:
-        result = engine.query(body.question, top_k=body.top_k)
+        if mode == "live":
+            result = rag_engine.query(body.question, top_k=body.top_k)
+        else:
+            cookie, _ = _demo_cookie(request)
+            result = demo_sessions.query(request.cookies.get(cookie), body.question, body.top_k)
         return QueryResponse(**result, mode=mode)
     except RuntimeError as exc:
         if "OPENAI_API_KEY is not set" in str(exc):
@@ -204,18 +240,25 @@ async def query_knowledge_base(
                 status_code=503,
                 detail="AI provider is not configured for querying",
             ) from exc
-        logger.exception("Query runtime failure")
+        logger.error("Query runtime failure (%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Query could not be completed") from exc
     except Exception as exc:
-        logger.exception("Query failed")
+        logger.error("Query failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Query could not be completed") from exc
 
 
 @app.get("/stats")
-async def get_stats(authorization: str | None = Header(default=None)) -> dict[str, object]:
+async def get_stats(
+    request: Request, response: Response, authorization: str | None = Header(default=None)
+) -> dict[str, object]:
     """Knowledge base statistics for the caller's mode (no provider call, not rate-limited)."""
     mode = access_mode(authorization)
-    stats = (rag_engine if mode == "live" else demo_engine).get_stats()
+    response.headers["Cache-Control"] = "private, no-store"
+    if mode == "live":
+        stats = rag_engine.get_stats()
+    else:
+        cookie, _ = _demo_cookie(request)
+        stats = demo_sessions.get_stats(request.cookies.get(cookie))
     return {**stats, "mode": mode}
 
 

@@ -6,7 +6,14 @@ from unittest.mock import patch
 
 with patch.dict(os.environ, {"ANONYMIZED_TELEMETRY": "False"}):
     import demo_engine
-    from demo_engine import DEMO_PREFIX, DemoKnowledgeBaseFull, DemoRAGEngine, hashed_embedding
+    from demo_engine import (
+        DEMO_PREFIX,
+        DEMO_SESSION_SECONDS,
+        DemoKnowledgeBaseFull,
+        DemoRAGEngine,
+        DemoSessionStore,
+        hashed_embedding,
+    )
     from document_processor import DocumentProcessor
     from rag_engine import NOT_FOUND_MESSAGE
 
@@ -53,6 +60,80 @@ class DemoEngineTests(unittest.TestCase):
         with patch.object(demo_engine, "DEMO_MAX_CHUNKS", 0), self.assertRaises(DemoKnowledgeBaseFull):
             engine.ingest_chunks([chunk])
         self.assertEqual(engine.total_chunks, 0)
+
+
+class DemoSessionStoreTests(unittest.TestCase):
+    @staticmethod
+    def chunk(name: str) -> dict:
+        return {"id": name, "text": f"Fixture document {name}.", "metadata": {"source": name, "chunk_id": 0}}
+
+    def test_demo_expiry_removes_the_collection_and_replaces_the_token(self) -> None:
+        now = 0.0
+        store = DemoSessionStore(clock=lambda: now)
+        self.addCleanup(store.reset)
+        token = store.ingest(None, [self.chunk("first")])
+        self.assertIsNotNone(token)
+        now = DEMO_SESSION_SECONDS - 1
+        self.assertIsNone(store.ingest(token, [self.chunk("second")]))
+        self.assertEqual(store.get_stats(token)["total_documents"], 2)
+
+        now = DEMO_SESSION_SECONDS
+        with patch.object(DemoRAGEngine, "close", autospec=True, side_effect=DemoRAGEngine.close) as close:
+            self.assertEqual(store.get_stats(token)["total_documents"], 0)
+        close.assert_called_once()
+        engine = close.call_args.args[0]
+        self.assertNotIn(
+            engine._chroma_name, {collection.name for collection in engine.chroma_client.list_collections()}
+        )
+        replacement = store.ingest(token, [self.chunk("replacement")])
+        self.assertIsNotNone(replacement)
+        self.assertNotEqual(replacement, token)
+        self.assertEqual(store.get_stats(replacement)["total_documents"], 1)
+        self.assertEqual(store.get_stats(token)["total_documents"], 0)
+
+    def test_chunk_cap_applies_across_sessions(self) -> None:
+        store = DemoSessionStore(max_chunks=2)
+        self.addCleanup(store.reset)
+        first = store.ingest(None, [self.chunk("first")])
+        second = store.ingest(None, [self.chunk("second")])
+        with self.assertRaises(DemoKnowledgeBaseFull):
+            store.ingest(second, [self.chunk("over-cap")])
+        self.assertEqual(store.get_stats(first)["total_chunks"], 1)
+        self.assertEqual(store.get_stats(second)["total_chunks"], 1)
+
+    def test_expiry_accepts_an_already_removed_collection(self) -> None:
+        now = 0.0
+        store = DemoSessionStore(clock=lambda: now, max_sessions=1)
+        self.addCleanup(store.reset)
+        token = store.ingest(None, [self.chunk("removed")])
+        assert token is not None
+        store._sessions[token].engine.close()
+        now = DEMO_SESSION_SECONDS
+        self.assertEqual(store.get_stats(token)["total_documents"], 0)
+        self.assertIsNotNone(store.ingest(None, [self.chunk("new")]))
+
+    def test_session_cap_leaves_active_browser_usable(self) -> None:
+        store = DemoSessionStore(max_sessions=1)
+        self.addCleanup(store.reset)
+        self.assertIsNone(store.ingest(None, []))
+        first = store.ingest(None, [self.chunk("first")])
+        with self.assertRaises(DemoKnowledgeBaseFull):
+            store.ingest(None, [self.chunk("over-cap")])
+        self.assertIsNone(store.ingest(first, [self.chunk("second")]))
+        self.assertEqual(store.get_stats(first)["total_chunks"], 2)
+
+    def test_failed_first_ingest_drops_the_empty_collection(self) -> None:
+        store = DemoSessionStore(max_sessions=1)
+        self.addCleanup(store.reset)
+        with (
+            patch.object(DemoRAGEngine, "ingest_chunks", side_effect=RuntimeError("fixture ingest failed")),
+            patch.object(DemoRAGEngine, "close", autospec=True, side_effect=DemoRAGEngine.close) as close,
+            self.assertRaisesRegex(RuntimeError, "fixture ingest failed"),
+        ):
+            store.ingest(None, [self.chunk("first")])
+        close.assert_called_once()
+        first = store.ingest(None, [self.chunk("retry")])
+        self.assertEqual(store.get_stats(first)["total_chunks"], 1)
 
 
 if __name__ == "__main__":

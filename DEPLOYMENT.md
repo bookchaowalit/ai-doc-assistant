@@ -69,7 +69,9 @@ docker run -d \
 ```
 
 ### Access
-Open http://localhost:8000
+The container listens on port 8000. Serve demo uploads through HTTPS. If TLS terminates
+at a proxy, restrict the forwarded headers to trusted proxy addresses and make sure the app
+receives the original HTTPS scheme. [FastAPI proxy configuration](https://fastapi.tiangolo.com/advanced/behind-a-proxy/)
 
 ---
 
@@ -82,6 +84,7 @@ Open http://localhost:8000
 | `DOC_ASSISTANT_DAILY_REQUEST_CAP` | No (200) | Live uploads + queries per UTC day; invalid value stops live requests. |
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | No (10) | Live requests per client IP per minute. |
 | `DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE` | No (30) | Demo requests per client IP per minute. |
+| `DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP` | No | Local development only. Keep unset for hosted deployments. |
 | `SENTRY_DSN` | No | Error reporting (Sentry org `personal-yu0`); off when unset. |
 
 See README "Access and spend control".
@@ -97,13 +100,14 @@ See README "Access and spend control".
 
 2. **Upload sample documents** (one request per file):
    ```bash
-   curl -X POST https://your-domain.com/upload -F "file=@sample-documents/company-policy.txt"
-   curl -X POST https://your-domain.com/upload -F "file=@sample-documents/thai-legal-contract.txt"
+   demo_cookie_jar="$(mktemp)"
+   curl -c "$demo_cookie_jar" -X POST https://your-domain.com/upload -F "file=@sample-documents/company-policy.txt"
+   curl -b "$demo_cookie_jar" -c "$demo_cookie_jar" -X POST https://your-domain.com/upload -F "file=@sample-documents/thai-legal-contract.txt"
    ```
 
 3. **Try a query**:
    ```bash
-   curl -X POST https://your-domain.com/query \
+   curl -b "$demo_cookie_jar" -X POST https://your-domain.com/query \
      -H "Content-Type: application/json" \
      -d '{"question": "ค่าชดเชยได้เท่าไหร่?", "top_k": 3}'
    ```

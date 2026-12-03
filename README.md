@@ -20,9 +20,9 @@ for what works today and its limits.
 uv sync --frozen --all-extras      # or: pip install -r requirements.txt
 ```
 
-2. Run the server (demo mode works with no keys at all):
+2. Run the server in loopback HTTP development mode (demo requires no provider key):
 ```bash
-uv run uvicorn main:app --port 8000
+DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP=1 uv run uvicorn main:app --port 8000
 ```
 
 3. For live mode, set the variables below in the shell or a local `.env` (never commit it).
@@ -38,12 +38,20 @@ The provider key is never spent for anonymous callers.
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | 10 | Live requests per client IP per minute (429 + `Retry-After` above it). |
 | `DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE` | 30 | Demo requests per client IP per minute. |
 | `DOC_ASSISTANT_DAILY_REQUEST_CAP` | 200 | Live uploads + queries per UTC day for the whole instance. An invalid value stops live requests (503). |
+| `DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP` | unset | Set to `1` for direct loopback HTTP development. Hosted demo uploads require HTTPS. |
 | `SENTRY_DSN` | unset | Error reporting; off when unset. |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:8000` | Comma-separated allowed origins. |
 
-Counters live in process memory: they reset on restart and are per instance. Demo uploads go to a
-separate in-memory index (max 2000 chunks) and are never seen by live callers. The web UI at `/`
-does not send a token, so it always runs in demo mode.
+Counters live in process memory and reset on restart. The web UI at `/` runs in demo mode.
+Each demo browser gets a separate index when its first non-empty upload succeeds. The process
+supports 32 active demo sessions and 2,000 demo chunks in total. A full demo returns HTTP 507.
+A session expires an hour after creation. Expired indexes are deleted on the next demo request,
+and all indexes are lost on restart. The demo uses synthetic documents.
+
+HTTPS demo sessions use a host-only, Secure, HttpOnly, SameSite=Strict cookie. When local HTTP
+development is enabled, the separate development cookie requires a loopback host and client address.
+Keep the same browser session for upload, query and stats. All three routes return
+`Cache-Control: private, no-store` for successful responses.
 
 ## API Endpoints
 
@@ -62,7 +70,9 @@ curl -X POST http://localhost:8000/query \
   -d '{"question": "What is the refund policy?", "top_k": 3}'
 ```
 
-Leave out the `Authorization` header to use demo mode.
+Leave out the `Authorization` header to use demo mode. If calling it from `curl`, save the cookie
+with `-c <cookie-jar>` on upload and pass the same jar with `-b <cookie-jar>` on query and stats.
+Wait for the first upload to return its cookie before sending requests for that session.
 
 ### Get Stats
 ```bash
@@ -96,7 +106,7 @@ uv run mypy .
 uv run pytest -q --cov
 ```
 
-The tests cover the access gate and demo mode (`test_access_gate.py`), rate limit and daily cap
+The tests cover the access gate and browser session isolation (`test_access_gate.py`), rate limit and daily cap
 (`test_spend_limits.py`), the demo engine (`test_demo_engine.py`), upload bounds
 (`test_upload_safety.py`), API contracts (`test_api_contract.py`), the prompt/data boundary for
 retrieved documents (`test_prompt_injection_boundary.py`) and the Sentry scrubber

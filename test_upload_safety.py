@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import main
 
-client = TestClient(main.app)
+client = TestClient(main.app, base_url="https://testserver")
 
 
 class UploadSafetyTests(unittest.TestCase):
@@ -63,7 +63,7 @@ class UploadSafetyTests(unittest.TestCase):
 
         with (
             patch.object(main.doc_processor, "process", side_effect=fake_process),
-            patch.object(main.demo_engine, "ingest_chunks") as ingest,
+            patch.object(main.demo_sessions, "ingest", return_value=None) as ingest,
         ):
             response = client.post(
                 "/upload",
@@ -72,8 +72,21 @@ class UploadSafetyTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["filename"], "safe.txt")
-        ingest.assert_called_once_with([])
+        ingest.assert_called_once_with(None, [])
         self.assertTrue(captured_path and not Path(captured_path[0]).exists())
+
+    def test_document_errors_omit_the_filename_and_parser_message_from_logs(self) -> None:
+        with (
+            patch.object(main.doc_processor, "process", side_effect=ValueError("fixture parser excerpt")),
+            self.assertLogs(main.logger, "WARNING") as logged,
+        ):
+            response = client.post(
+                "/upload", files={"file": ("fixture-private-filename.txt", b"fixture document", "text/plain")}
+            )
+        self.assertEqual(response.status_code, 422)
+        log = "\n".join(logged.output)
+        self.assertNotIn("fixture-private-filename.txt", log)
+        self.assertNotIn("fixture parser excerpt", log)
 
 
 if __name__ == "__main__":
