@@ -23,6 +23,7 @@ from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSession
 from document_processor import DocumentProcessor
 from limits import MemoryCounterStore, check_limits
 from observability import init_sentry
+from provider_policy import LIVE_FIXTURES, LIVE_QUESTIONS, live_provider_enabled
 from rag_engine import RAGEngine
 
 load_dotenv()
@@ -80,9 +81,15 @@ def _demo_cookie(request: Request) -> tuple[str, bool]:
     return "__Host-doc_assistant_demo", True
 
 
-async def _admit(request: Request, authorization: str | None) -> AccessMode:
-    """Resolve the caller's mode and enforce the rate limit and daily cap before any work."""
+def _request_mode(authorization: str | None) -> AccessMode:
     mode = access_mode(authorization)
+    if mode == "live" and not live_provider_enabled():
+        raise HTTPException(status_code=503, detail="Live provider evaluation is disabled")
+    return mode
+
+
+async def _admit(request: Request, mode: AccessMode) -> None:
+    """Reserve quota for a request that passed the evaluation data policy."""
     client = _client_id(request)
     if mode == "live":
         decision = await run_in_threadpool(check_limits, limit_store, client, mode, os.environ, clock=time.time)
@@ -91,7 +98,6 @@ async def _admit(request: Request, authorization: str | None) -> AccessMode:
     if not decision.ok:
         headers = {"Retry-After": str(decision.retry_after)} if decision.retry_after else None
         raise HTTPException(status_code=decision.status, detail=decision.detail, headers=headers)
-    return mode
 
 
 class QueryRequest(BaseModel):
@@ -148,10 +154,12 @@ async def upload_document(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """Upload and process a document"""
-    mode = await _admit(request, authorization)
+    mode = _request_mode(authorization)
     cookie, secure = _demo_cookie(request)
     if mode == "demo" and secure and request.url.scheme != "https":
         raise HTTPException(status_code=400, detail="Use HTTPS to upload demo documents")
+    if mode == "demo":
+        await _admit(request, mode)
     response.headers["Cache-Control"] = "private, no-store"
     filename = file.filename or ""
     extension = Path(filename).suffix.lower()
@@ -160,10 +168,19 @@ async def upload_document(
     if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Unsupported document type")
 
+    fixture = LIVE_FIXTURES.get(filename) if mode == "live" else None
+    if mode == "live" and fixture is None:
+        raise HTTPException(status_code=403, detail="Use a bundled synthetic document for live evaluation")
+
     temp_path = None
     try:
-        content = await file.read(MAX_UPLOAD_BYTES + 1)
-        if len(content) > MAX_UPLOAD_BYTES:
+        max_bytes = fixture.size if fixture is not None else MAX_UPLOAD_BYTES
+        content = await file.read(max_bytes + 1)
+        if fixture is not None:
+            if not fixture.matches(content):
+                raise HTTPException(status_code=403, detail="Use a bundled synthetic document for live evaluation")
+            await _admit(request, mode)
+        elif len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Document exceeds the upload size limit")
 
         with tempfile.NamedTemporaryFile(mode="wb", prefix="ai-doc-", suffix=extension, delete=False) as temp_file:
@@ -230,7 +247,10 @@ async def query_knowledge_base(
     authorization: str | None = Header(default=None),
 ) -> QueryResponse:
     """Ask a question and get an answer with citations"""
-    mode = await _admit(request, authorization)
+    mode = _request_mode(authorization)
+    if mode == "live" and body.question not in LIVE_QUESTIONS:
+        raise HTTPException(status_code=403, detail="Use a listed synthetic question for live evaluation")
+    await _admit(request, mode)
     response.headers["Cache-Control"] = "private, no-store"
     try:
         if mode == "live":

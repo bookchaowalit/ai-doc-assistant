@@ -20,6 +20,8 @@ with (
 
 TOKEN = "s" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+QUESTION = "What is the refund policy?"
+DOCUMENT = Path(__file__).with_name("sample-documents") / "company-policy.txt"
 LIVE_RESULT = {
     "answer": "live",
     "sources": [],
@@ -38,6 +40,7 @@ class SpendLimitTests(unittest.TestCase):
         self.env = {
             "OPENAI_API_KEY": "synthetic-not-a-real-key",
             "DOC_ASSISTANT_ACCESS_TOKEN": TOKEN,
+            "DOC_ASSISTANT_ALLOW_LIVE_PROVIDER": "1",
             "DOC_ASSISTANT_DAILY_REQUEST_CAP": "3",
             "DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE": "2",
             "DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE": "2",
@@ -53,7 +56,7 @@ class SpendLimitTests(unittest.TestCase):
         self.addCleanup(live.stop)
 
     def _ask(self, headers: dict[str, str] | None = None):
-        return self.client.post("/query", json={"question": "q"}, headers=headers or {})
+        return self.client.post("/query", json={"question": QUESTION}, headers=headers or {})
 
     def test_per_client_rate_limit_returns_429_with_retry_after(self) -> None:
         self.assertEqual(self._ask(AUTH).status_code, 200)
@@ -92,8 +95,9 @@ class SpendLimitTests(unittest.TestCase):
             ),
             patch.object(main.rag_engine, "ingest_chunks") as ingest,
         ):
-            first = self.client.post("/upload", files={"file": ("a.txt", b"text", "text/plain")}, headers=AUTH)
-            second = self.client.post("/upload", files={"file": ("b.txt", b"text", "text/plain")}, headers=AUTH)
+            files = {"file": (DOCUMENT.name, DOCUMENT.read_bytes(), "text/plain")}
+            first = self.client.post("/upload", files=files, headers=AUTH)
+            second = self.client.post("/upload", files=files, headers=AUTH)
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 429)
         self.assertEqual(ingest.call_count, 1)
@@ -169,11 +173,11 @@ class SpendLimitTests(unittest.TestCase):
 
     def test_budget_database_omits_raw_client_and_token(self) -> None:
         client = TestClient(main.app, client=("192.0.2.30", 45550))
-        self.assertEqual(client.post("/query", json={"question": "fixture question"}, headers=AUTH).status_code, 200)
+        self.assertEqual(client.post("/query", json={"question": QUESTION}, headers=AUTH).status_code, 200)
         content = self.budget_db.read_bytes()
         self.assertNotIn(b"192.0.2.30", content)
         self.assertNotIn(TOKEN.encode(), content)
-        self.assertNotIn(b"fixture question", content)
+        self.assertNotIn(QUESTION.encode(), content)
 
     def test_default_budget_has_a_writable_data_directory(self) -> None:
         default_db = self.budget_db.parent / "chroma-data" / "live-budget.sqlite3"

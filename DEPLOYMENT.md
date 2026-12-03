@@ -92,6 +92,7 @@ resuming live requests. Preserve the budget file during that investigation.
 |----------|----------|-------------|
 | `OPENAI_API_KEY` | Live mode only | OpenAI API key. Without it the app still runs in demo mode. |
 | `DOC_ASSISTANT_ACCESS_TOKEN` | Live mode only | Shared secret (>= 24 chars) callers send as `Authorization: Bearer ...`. Without it nobody can spend the OpenAI key. |
+| `DOC_ASSISTANT_ALLOW_LIVE_PROVIDER` | Live evaluation only | Defaults to disabled. Set to `1` only after approval under DEC-AIDOC-004. |
 | `DOC_ASSISTANT_DAILY_REQUEST_CAP` | No (200) | Live uploads and queries per UTC day across processes using the same budget file. Invalid values stop live requests. |
 | `DOC_ASSISTANT_BUDGET_DB` | No | Defaults to `chroma-data/live-budget.sqlite3` next to the app. A custom path needs a writable, pre-provisioned directory on a local volume. |
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | No (10) | Live requests per client IP per minute. |
@@ -100,6 +101,10 @@ resuming live requests. Preserve the budget file during that investigation.
 | `SENTRY_DSN` | No | Error reporting (Sentry org `personal-yu0`); off when unset. |
 
 See README "Access and spend control".
+
+The post-deployment smoke steps below exercise the local demo. For an approved live evaluation,
+use the bearer token and a versioned fixture and question from the README. Disable the evaluation
+by unsetting `DOC_ASSISTANT_ALLOW_LIVE_PROVIDER` and restarting the service.
 
 ---
 

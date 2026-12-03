@@ -44,6 +44,7 @@ related: 02-architecture.md, 04-runbook.md, 07-test-uat.md
 ## 3. Privacy / PDPA
 
 - ข้อมูลที่อนุญาต: เอกสารสังเคราะห์ใน repository เท่านั้น (RULE-001, data classification)
+- Live evaluation ตรวจชื่อ ขนาด และ SHA-256 ของไฟล์ตัวอย่าง และรับเฉพาะคำถามชุดคงที่ก่อนจองโควตาหรือเรียก provider เงื่อนไข DEC-AIDOC-004 ยังใช้กับการเปิด provider
 - ดัชนี demo อยู่ในหน่วยความจำและใช้ cookie เฉพาะ host แบบ Secure, HttpOnly และ SameSite=Strict ผ่าน HTTPS การทดสอบ HTTP ต้องเปิดโหมด loopback โดยระบุและเชื่อมต่อจากที่อยู่ loopback
 - Session demo หมดอายุหนึ่งชั่วโมงหลังสร้าง คอลเลกชันหมดอายุจะถูกลบเมื่อมีคำขอ demo ถัดไป ทุก session หายเมื่อ process เริ่มใหม่
 - ตัวนับ live จองโควตาใน SQLite ก่อนเรียก provider และเก็บยอด UTC-day กับตัวนับรายนาทีด้วย keyed hash ของผู้เรียกในแต่ละวัน SQLite ไม่เก็บ IP ดิบ เอกสาร คำถาม หรือ token ตัวนับรายนาทีหมดอายุจะถูกลบเมื่อมีการจองครั้งถัดไป

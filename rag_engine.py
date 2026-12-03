@@ -9,6 +9,8 @@ import uuid
 import chromadb
 from openai import OpenAI
 
+from provider_policy import live_provider_enabled
+
 # Pricing is an estimate (USD per 1M tokens) for the "show basic cost" acceptance
 # criterion — good enough to size a per-query cost, not a billing-accurate figure.
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -63,6 +65,8 @@ class RAGEngine:
 
     @property
     def client(self) -> OpenAI:
+        if not live_provider_enabled():
+            raise RuntimeError("Live provider evaluation is disabled")
         if self._client is None:
             if not self._api_key:
                 raise RuntimeError(

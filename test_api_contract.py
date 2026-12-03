@@ -35,6 +35,7 @@ class APIContractTests(unittest.TestCase):
             os.environ,
             {
                 "DOC_ASSISTANT_ACCESS_TOKEN": TOKEN,
+                "DOC_ASSISTANT_ALLOW_LIVE_PROVIDER": "1",
                 "DOC_ASSISTANT_BUDGET_DB": str(Path(budget_dir.name) / "budget.sqlite3"),
             },
         )
@@ -67,7 +68,7 @@ class APIContractTests(unittest.TestCase):
             patch.object(main.rag_engine, "_client", None),
             patch.object(main.rag_engine, "total_chunks", 1),
         ):
-            response = self.client.post("/query", json={"question": "synthetic question"}, headers=AUTH)
+            response = self.client.post("/query", json={"question": "วันลาพักร้อนกี่วัน"}, headers=AUTH)
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"], "AI provider is not configured for querying")
 
@@ -77,7 +78,7 @@ class APIContractTests(unittest.TestCase):
             patch.object(main.rag_engine, "_api_key", ""),
             patch.object(main.rag_engine, "_client", None),
         ):
-            response = self.client.post("/query", json={"question": "synthetic question"}, headers=AUTH)
+            response = self.client.post("/query", json={"question": "วันลาพักร้อนกี่วัน"}, headers=AUTH)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["grounded"])
         self.assertEqual(response.json()["cost_usd"], 0)
@@ -92,7 +93,7 @@ class APIContractTests(unittest.TestCase):
             "grounded": True,
         }
         with patch.object(main.rag_engine, "query", return_value=result):
-            response = self.client.post("/query", json={"question": "synthetic question"}, headers=AUTH)
+            response = self.client.post("/query", json={"question": "วันลาพักร้อนกี่วัน"}, headers=AUTH)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {**result, "mode": "live"})
 
@@ -106,7 +107,7 @@ class APIContractTests(unittest.TestCase):
             "grounded": False,
         }
         with patch.object(main.rag_engine, "query", return_value=result):
-            response = self.client.post("/query", json={"question": "synthetic question"}, headers=AUTH)
+            response = self.client.post("/query", json={"question": "วันลาพักร้อนกี่วัน"}, headers=AUTH)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["grounded"])
         self.assertEqual(response.json()["sources"], [])

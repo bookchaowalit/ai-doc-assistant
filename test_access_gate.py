@@ -38,6 +38,7 @@ class AccessGateTests(unittest.TestCase):
             {
                 "OPENAI_API_KEY": "synthetic-not-a-real-key",
                 "DOC_ASSISTANT_ACCESS_TOKEN": TOKEN,
+                "DOC_ASSISTANT_ALLOW_LIVE_PROVIDER": "1",
                 "DOC_ASSISTANT_DAILY_REQUEST_CAP": "100",
                 "DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE": "100",
                 "DOC_ASSISTANT_BUDGET_DB": str(Path(budget_dir.name) / "budget.sqlite3"),
@@ -55,7 +56,7 @@ class AccessGateTests(unittest.TestCase):
         self.addCleanup(live_ingest.stop)
 
     def _query(self, headers: dict[str, str] | None = None):
-        return self.client.post("/query", json={"question": "refund policy"}, headers=headers or {})
+        return self.client.post("/query", json={"question": "What is the refund policy?"}, headers=headers or {})
 
     def test_anonymous_query_never_reaches_the_provider(self) -> None:
         response = self._query()
