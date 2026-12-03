@@ -9,7 +9,7 @@ for what works today and its limits.
 - **Document upload**: PDF, DOCX, TXT up to 10 MiB, chunked with overlap
 - **Vector search**: ChromaDB, in process memory (lost on restart)
 - **Two modes** (see "Access and spend control"):
-  - **live**: OpenAI `text-embedding-3-small` + `gpt-4o` answers with citations, token holders only
+  - **live**: provider evaluation with the bundled synthetic corpus and fixed sample questions
   - **demo**: local hashed-keyword retrieval, quotes the best-matching passage, no AI provider call
 - **No-evidence answer**: when nothing relevant is retrieved it says "not found" instead of guessing
 
@@ -25,7 +25,8 @@ uv sync --frozen --all-extras      # or: pip install -r requirements.txt
 DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP=1 uv run uvicorn main:app --port 8000
 ```
 
-3. For live mode, set the variables below in the shell or a local `.env` (never commit it).
+3. After provider approval under DEC-AIDOC-004, set the live variables below in the shell or a
+   local `.env` (never commit it).
 
 ## Access and spend control
 
@@ -33,8 +34,9 @@ The provider key is never spent for anonymous callers.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENAI_API_KEY` | unset | Needed for live mode only. Live requests without it return 503. |
+| `OPENAI_API_KEY` | unset | An admitted request that needs a provider call returns 503 when the key is missing. |
 | `DOC_ASSISTANT_ACCESS_TOKEN` | unset | Shared secret, at least 24 characters. Callers sending `Authorization: Bearer <token>` get live mode; everyone else gets demo mode. Unset or short = nobody gets live mode. |
+| `DOC_ASSISTANT_ALLOW_LIVE_PROVIDER` | unset | Enable the synthetic provider evaluation only after approval. Set to `1`. |
 | `DOC_ASSISTANT_RATE_LIMIT_PER_MINUTE` | 10 | Live requests per client IP per minute (429 + `Retry-After` above it). |
 | `DOC_ASSISTANT_DEMO_RATE_LIMIT_PER_MINUTE` | 30 | Demo requests per client IP per minute. |
 | `DOC_ASSISTANT_DAILY_REQUEST_CAP` | 200 | Live uploads + queries per UTC day across workers using the same budget file. An invalid value stops live requests (503). |
@@ -61,13 +63,27 @@ development is enabled, the separate development cookie requires a loopback host
 Keep the same browser session for upload, query and stats. All three routes return
 `Cache-Control: private, no-store` for successful responses.
 
+### Live evaluation inputs
+
+The provider remains disabled until explicitly enabled. With live evaluation enabled, uploads must
+match the bundled `company-policy.txt` or `thai-legal-contract.txt` by filename, byte length, and
+SHA-256. The accepted questions are the exact strings below.
+
+- `What is the refund policy?`
+- `วันลาพักร้อนกี่วัน`
+- `เงื่อนไขการยกเลิกสัญญาคืออะไร?`
+- `ค่าชดเชยได้เท่าไหร่?`
+
+An unapproved file or question returns 403 before quota reservation and provider work. A live
+request with evaluation disabled returns 503. The browser UI uses demo mode for local retrieval.
+
 ## API Endpoints
 
-### Upload Document
+### Upload a live evaluation document
 ```bash
 curl -X POST http://localhost:8000/upload \
   -H "Authorization: Bearer $DOC_ASSISTANT_ACCESS_TOKEN" \
-  -F "file=@document.pdf"
+  -F "file=@sample-documents/company-policy.txt"
 ```
 
 ### Query Knowledge Base
@@ -75,7 +91,7 @@ curl -X POST http://localhost:8000/upload \
 curl -X POST http://localhost:8000/query \
   -H "Authorization: Bearer $DOC_ASSISTANT_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"question": "What is the refund policy?", "top_k": 3}'
+  -d '{"question": "วันลาพักร้อนกี่วัน", "top_k": 3}'
 ```
 
 Leave out the `Authorization` header to use demo mode. If calling it from `curl`, save the cookie
@@ -90,9 +106,9 @@ curl http://localhost:8000/stats
 ## Architecture
 
 ```
-Client → FastAPI (access gate → rate limit / daily cap) → Document Processor → ChromaDB (in memory)
-  live (token):  OpenAI embeddings → OpenAI gpt-4o answer with citations
-  demo (no token): local hashed embeddings → best-matching passage quoted, no provider call
+Client → FastAPI → Document Processor → ChromaDB (in memory)
+  live: bearer token → provider enabled → synthetic input check → quota → OpenAI embeddings and answers
+  demo: rate limit → local hashed embeddings → best-matching passage quoted
 ```
 
 ## Tech Stack
@@ -114,11 +130,12 @@ uv run mypy .
 uv run pytest -q --cov
 ```
 
-The tests cover the access gate and browser session isolation (`test_access_gate.py`), rate limit and daily cap
-(`test_spend_limits.py`), the demo engine (`test_demo_engine.py`), upload bounds
+The tests cover live evaluation with a fake provider (`test_provider_policy.py`), the access gate and
+browser session isolation (`test_access_gate.py`), rate limits (`test_spend_limits.py`),
+the demo engine (`test_demo_engine.py`), upload bounds
 (`test_upload_safety.py`), API contracts (`test_api_contract.py`), the prompt/data boundary for
 retrieved documents (`test_prompt_injection_boundary.py`) and the Sentry scrubber
-(`test_observability.py`). They do not measure answer quality (no eval set yet).
+(`test_observability.py`). Answer quality with a real provider still needs a separate evaluation.
 
 The browser regression `test_ui_safety.cjs` serves the real HTML against synthetic responses and
 needs Playwright with Chromium: `node test_ui_safety.cjs`. It is not run in CI.

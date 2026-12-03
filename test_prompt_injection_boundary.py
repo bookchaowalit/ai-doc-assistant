@@ -1,7 +1,9 @@
 """Provider-free regression checks for the retrieved-context prompt boundary."""
 
+import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from rag_engine import (
     RETRIEVED_CONTEXT_END,
@@ -52,7 +54,8 @@ class PromptInjectionBoundaryTests(unittest.TestCase):
                 engine._client = client  # type: ignore[assignment]
                 context = f"Policy text ({fixture_id}). {malicious_text}"
 
-                engine._generate_answer("Summarize the policy.", context)
+                with patch.dict(os.environ, {"DOC_ASSISTANT_ALLOW_LIVE_PROVIDER": "1"}):
+                    engine._generate_answer("Summarize the policy.", context)
 
                 messages = client.chat.completions.calls[0]["messages"]
                 system = messages[0]["content"].lower()

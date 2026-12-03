@@ -37,6 +37,9 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
 - **Who can spend the key:** only callers that send `Authorization: Bearer <DOC_ASSISTANT_ACCESS_TOKEN>`
   (the server token must be at least 24 characters; compared in constant time). Everyone else, and
   everyone when the token is unset or short, gets demo mode.
+- **Provider evaluation:** disabled until explicitly enabled after approval. Live input is limited
+  to the bundled synthetic documents and the fixed questions listed in the README. Data outside
+  that policy returns HTTP 403 before any provider call or quota reservation.
 - **Spend bounds:** live requests are limited per client IP (default 10/minute) and per SQLite
   budget database per UTC day (default 200 uploads and queries). Reservations are recorded before
   provider work. Invalid limit values and unavailable budget storage stop live requests with HTTP 503.

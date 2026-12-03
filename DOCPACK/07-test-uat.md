@@ -54,6 +54,7 @@ NODE_PATH="$PWD/infra/node_modules" node engagements/internal/solo-empire/ai-doc
 | TC-14 | FR-11, US-09 | ซ้อม disable/rollback | upload/query ปิด, health ยังผ่าน | ยังไม่ซ้อม |
 | TC-15 | FR-12, US-10 | UAT: ผู้ตรวจทบทวนคำตอบเชิงกฎหมายจากเอกสารตัวอย่าง | ไม่มีการกระทำอัตโนมัติ, มี disclaimer/การตรวจ | ยังไม่เริ่ม |
 | TC-16 | NFR-01 | Homelab resilience suite | Argo Synced/Healthy, probe 200 | ผ่าน (2026-08-02) |
+| TC-17 | A-02, DEC-AIDOC-004 | ปิด live เป็นค่าเริ่มต้น รับเฉพาะไฟล์และคำถามสังเคราะห์ที่ระบุ | 503 เมื่อปิดและ 403 เมื่อข้อมูลอยู่นอกชุดก่อนจองโควตา | ผ่านด้วย provider จำลองใน `test_provider_policy.py` |
 
 ## 4. เกณฑ์ผ่าน (Entry / Exit)
 

@@ -60,13 +60,15 @@ Smoke หลังมี key: อัปโหลด `sample-documents/company-po
 ## 5. Rollback
 
 - Homelab: เปลี่ยน tag ใน values กลับเป็น `git-<sha>` ก่อนหน้าแล้วให้ Argo sync
-- ปิดความเสี่ยง (NFR-10): ถอด `OPENAI_API_KEY` ออก → upload/query คืน 503 แต่ health ยังผ่าน = กลับสู่ `DEMO_ONLY` โดยไม่ต้อง redeploy โค้ด **[สมมติฐาน]** ว่าเป็นกลไก disable ที่ยอมรับได้ ต้องให้ owner อนุมัติ
+- ปิด live evaluation (NFR-10) โดยเอา `DOC_ASSISTANT_ALLOW_LIVE_PROVIDER` ออกแล้วเริ่ม service ใหม่ เส้นทาง live คืน 503 ตัวตรวจ health และโหมด demo ยังทำงานได้
 
 ## 6. Incident / Troubleshooting
 
 | อาการ | สาเหตุ | การแก้ |
 |---|---|---|
 | `/upload` หรือ `/query` ได้ 503 "AI provider is not configured" | ไม่มี `OPENAI_API_KEY` | ตั้ง key ผ่าน secret store (ต้องมี approval ตาม DEC-AIDOC-004) |
+| เส้นทาง live คืน 503 "Live provider evaluation is disabled" | Live evaluation ยังปิด | เปิด `DOC_ASSISTANT_ALLOW_LIVE_PROVIDER=1` หลังได้รับอนุมัติตาม DEC-AIDOC-004 |
+| เส้นทาง live คืน 403 | ไฟล์หรือคำถามอยู่นอกชุดสังเคราะห์ที่กำหนด | ใช้ไฟล์ต้นฉบับและคำถามที่ระบุใน `README.md` |
 | 415 / 413 / 400 ตอนอัปโหลด | นามสกุลไม่รองรับ / เกิน 10 MiB / ชื่อไฟล์มี path | ใช้ไฟล์ที่ถูกต้อง |
 | 422 "Document could not be processed" | อ่านไฟล์ไม่ได้ (encoding/ไฟล์เสีย) | ตรวจไฟล์ต้นฉบับ |
 | คำตอบ "ไม่พบ" ทุกคำถามหลัง restart | Chroma in-memory ถูกล้าง | อัปโหลดเอกสารใหม่ (ข้อจำกัด DEMO_ONLY) |
