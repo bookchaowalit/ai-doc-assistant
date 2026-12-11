@@ -137,12 +137,15 @@ const API = window.location.origin;
 
 // File upload
 document.getElementById('file-input').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
+  const input = e.currentTarget;
+  if (input.disabled) return;
+  const file = input.files[0];
   if (!file) return;
   const status = document.getElementById('upload-status');
   status.textContent = `Uploading ${file.name}...`;
   const form = new FormData();
   form.append('file', file);
+  input.disabled = true;
   try {
     const res = await fetch(`${API}/upload`, { method: 'POST', body: form });
     const data = await res.json();
@@ -154,8 +157,10 @@ document.getElementById('file-input').addEventListener('change', async (e) => {
     }
   } catch (err) {
     status.textContent = `❌ Upload failed: ${err.message}`;
+  } finally {
+    input.value = '';
+    input.disabled = false;
   }
-  e.target.value = '';
 });
 
 // Chat
