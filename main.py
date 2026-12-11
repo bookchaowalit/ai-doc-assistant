@@ -13,9 +13,10 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from access import AccessMode, access_mode
 from demo_engine import DemoKnowledgeBaseFull, DemoRAGEngine
@@ -95,6 +96,14 @@ class QueryResponse(BaseModel):
 # Serve static files (chat UI)
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse | FileResponse:
+    # Browsers get the Thai-language 404 page; API clients keep the JSON error body.
+    if exc.status_code == 404 and "text/html" in request.headers.get("accept", ""):
+        return FileResponse(os.path.join(static_dir, "404.html"), status_code=404)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
 
 @app.get("/")

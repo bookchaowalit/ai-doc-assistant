@@ -31,3 +31,11 @@ jobs:
     # Builds the Dockerfile and scans the image with Trivy (packages inside the image, which the
     # Trivy fs scan cannot see). Blocking: a fixable HIGH/CRITICAL finding fails CI (and so Railway's Wait for CI).
     uses: bookchaowalit/platform-ci-workflows/.github/workflows/image-scan.yml@b9957cccb3cc202e9e1a08df01924b8270d796df # v1.6.3
+
+  design-floor:
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@3c5e72882cb0f65269df2903d38c891004f2cdd9 # v1.6.11
+    with:
+      # Python app: no Node build. uv.lock is installed frozen; .python-version (3.11) is used by uv.
+      install-command: pipx install "uv==0.9.*" && uv sync --frozen
+      build-command: ""
+      # The checker starts the app itself (design-floor.json target.serve).
