@@ -16,8 +16,14 @@
       --bot-bg: #f1f5f9;
       --accent: #f59e0b;
     }
+    @font-face { font-family: 'Noto Sans Thai'; src: url('/static/fonts/NotoSansThai-Variable.woff2') format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0E00-0E7F; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Thai', sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+    button, input { font-family: inherit; }
+    body { font-family: 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height: 1.6; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+    h1, h2 { line-height: 1.3; }
+    .skip-link { position: absolute; left: 8px; top: -64px; z-index: 50; padding: 8px 16px; background: var(--card); color: var(--text); border: 2px solid var(--primary); border-radius: 8px; }
+    .skip-link:focus { top: 8px; }
+    .app-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
     /* Header */
     .header { background: var(--primary); color: white; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; }
@@ -29,8 +35,11 @@
     .upload-area { background: var(--card); border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; gap: 12px; align-items: center; }
     .upload-area label { cursor: pointer; background: var(--primary); color: white; padding: 8px 16px; min-height: 44px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 0.9rem; font-weight: 600; }
     .upload-area label:hover { opacity: 0.9; }
-    .upload-area:focus-within label { outline: 3px solid var(--accent); outline-offset: 2px; }
-    .upload-area input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    .upload-btn { position: relative; display: inline-flex; }
+    /* The file input covers the label (it is the click target); its own outline shows focus. */
+    .upload-btn input { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; color: transparent; font-size: 0; background: transparent; border: 0; }
+    .upload-btn input::file-selector-button { opacity: 0; cursor: pointer; }
+    .upload-btn input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
     .upload-status { font-size: 0.85rem; color: var(--muted); }
 
     /* Chat */
@@ -53,7 +62,7 @@
     .input-area { background: var(--card); border-top: 1px solid var(--border); padding: 16px 24px; }
     .input-wrapper { max-width: 700px; margin: 0 auto; display: flex; gap: 12px; }
     .input-wrapper input { flex: 1; padding: 12px 16px; border: 2px solid var(--border); border-radius: 8px; font-size: 1rem; outline: none; }
-    .input-wrapper input:focus { border-color: var(--primary); }
+    .input-wrapper input:focus { border-color: var(--primary); outline: 3px solid var(--accent); outline-offset: 2px; }
     .input-wrapper button { background: var(--primary); color: white; border: none; padding: 12px 24px; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; }
     .input-wrapper button:hover { opacity: 0.9; }
     .input-wrapper button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -83,6 +92,7 @@
   </style>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 
 <div class="header">
   <div>
@@ -92,9 +102,12 @@
   <div class="stats-badge" id="stats" role="status" aria-live="polite" aria-atomic="true">0 documents</div>
 </div>
 
+<main id="main" class="app-main">
 <div class="upload-area">
-  <label for="file-input">📎 Upload Document</label>
-  <input type="file" id="file-input" accept=".pdf,.docx,.txt">
+  <div class="upload-btn">
+    <label for="file-input">📎 Upload Document</label>
+    <input type="file" id="file-input" accept=".pdf,.docx,.txt">
+  </div>
   <span class="upload-status" id="upload-status" role="status" aria-live="polite" aria-atomic="true">Supported: PDF, DOCX, TXT</span>
 </div>
 
@@ -117,6 +130,7 @@
     <button type="button" id="send-btn" aria-controls="chat" onclick="ask()">ถาม</button>
   </div>
 </div>
+</main>
 
 <script>
 const API = window.location.origin;
