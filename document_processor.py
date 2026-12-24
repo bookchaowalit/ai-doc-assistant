@@ -2,6 +2,7 @@
 Document Processor — Extract text from PDFs and DOCX, chunk into segments
 """
 
+import io
 import re
 import zipfile
 import zlib
@@ -14,19 +15,26 @@ from docx import Document
 MAX_DOCX_UNPACKED_BYTES = 10 * 1024 * 1024
 
 
-def _check_docx_size(file_path: str) -> None:
-    """Unpack every entry in small pieces and count them: the sizes written in the file can lie."""
+def _bounded_docx(file_path: str) -> io.BytesIO:
+    """Copy the DOCX with only the bytes counted here. Sizes and checksums written in the file can lie,
+    and python-docx unpacks an entry in one go, so it must never see the original."""
     total = 0
-    with zipfile.ZipFile(file_path) as archive:
+    copy = io.BytesIO()
+    with zipfile.ZipFile(file_path) as archive, zipfile.ZipFile(copy, "w") as clean:
         for info in archive.infolist():
             # The only two methods a DOCX may use; zipfile cannot unpack the others in small pieces.
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ValueError("Unsupported compression in DOCX")
+            data = bytearray()
             with archive.open(info) as entry:
                 while piece := entry.read(64 * 1024):
                     total += len(piece)
                     if total > MAX_DOCX_UNPACKED_BYTES:
                         raise ValueError("DOCX content exceeds the unpacked size limit")
+                    data += piece
+            clean.writestr(info.filename, bytes(data))
+    copy.seek(0)
+    return copy
 
 
 class DocumentProcessor:
@@ -71,11 +79,11 @@ class DocumentProcessor:
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
         try:
-            _check_docx_size(file_path)
+            bounded = _bounded_docx(file_path)
         except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
             raise ValueError("Not a valid DOCX file") from exc
         try:
-            doc = Document(file_path)
+            doc = Document(bounded)
         except MemoryError:
             raise
         except Exception as exc:  # python-docx raises many types for a readable zip that is not a DOCX

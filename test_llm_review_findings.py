@@ -6,11 +6,13 @@ import tempfile
 import tracemalloc
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
+import docx
 from docx import Document
 
 import document_processor
@@ -170,6 +172,31 @@ class DocumentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     DocumentProcessor().process(str(path), "a.docx")
                 self.assertLess(tracemalloc.get_traced_memory()[1], 2_000_000)
+
+    def test_docx_that_lies_about_its_size_and_checksum_stays_small_in_memory(self) -> None:
+        source = io.BytesIO()
+        document = docx.Document()
+        document.add_paragraph("Annual leave is 15 days.")
+        document.save(source)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(source) as original, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+            body = original.read("word/document.xml")
+            for name in original.namelist():
+                padding = b" " * 50_000_000 if name == "word/document.xml" else b""
+                archive.writestr(name, original.read(name) + padding)
+        lying = bytearray(packed.getvalue())
+        header = lying.rfind(b"word/document.xml") - 46  # its record in the central directory
+        self.assertEqual(lying[header : header + 4], b"PK\x01\x02")
+        struct.pack_into("<I", lying, header + 16, zlib.crc32(body))
+        struct.pack_into("<I", lying, header + 24, len(body))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.docx"
+            path.write_bytes(bytes(lying))
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            result = DocumentProcessor().process(str(path), "a.docx")
+            self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000)
+        self.assertIn("15 days", result["text"])
 
     def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
         with TemporaryDirectory() as folder:
