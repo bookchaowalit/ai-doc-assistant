@@ -88,6 +88,11 @@ class RAGEngine:
         response = self.client.embeddings.create(model=EMBEDDING_MODEL, input=texts)
         return [item.embedding for item in response.data], response.usage.total_tokens
 
+    def _replaced_ids(self, chunks: list[dict]) -> list[str]:
+        """Ids already stored for the file these chunks come from (one call ingests one file)."""
+        sources = {str(chunk["metadata"]["source"]) for chunk in chunks if chunk["metadata"].get("source")}
+        return [old for source in sources for old in self.collection.get(where={"source": source})["ids"]]
+
     def ingest_chunks(self, chunks: list[dict]) -> None:
         """Generate embeddings and store chunks in vector database"""
         if not chunks:
@@ -101,23 +106,21 @@ class RAGEngine:
         ids = [chunk["id"] for chunk in chunks]
         metadatas = [chunk["metadata"] for chunk in chunks]
 
-        # A file uploaded again replaces its earlier version. Chroma ignores an id it already
-        # holds, so adding alone would keep answering from the old text.
-        sources = sorted({str(meta["source"]) for meta in metadatas if meta.get("source")})
-        for source in sources:
-            old_ids = self.collection.get(where={"source": source})["ids"]
-            if old_ids:
-                self.collection.delete(ids=old_ids)
-                self.total_chunks -= len(old_ids)
-                self.total_documents -= 1
-
-        self.collection.add(
+        # A file uploaded again replaces its earlier version. The new chunks go in first, so a
+        # failed write leaves the old version searchable; `upsert` replaces the ids they share.
+        old_ids = self._replaced_ids(chunks)
+        replaced_documents = 1 if old_ids else 0
+        self.collection.upsert(
             embeddings=embeddings,  # type: ignore[arg-type]
             documents=texts,
             metadatas=metadatas,
             ids=ids,
         )
+        if stale := [old for old in old_ids if old not in set(ids)]:
+            self.collection.delete(ids=stale)
 
+        self.total_chunks -= len(old_ids)
+        self.total_documents -= replaced_documents
         self.total_chunks += len(chunks)
         self.total_documents += 1
 

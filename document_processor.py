@@ -10,6 +10,7 @@ from docx import Document
 
 # A DOCX is a zip: a 108 KB file measured here unpacked to 31 MB of XML and took 640 MB to parse.
 MAX_DOCX_XML_BYTES = 5 * 1024 * 1024
+MAX_DOCX_TOTAL_BYTES = 30 * 1024 * 1024  # with pictures and embedded files, which python-docx unpacks too
 
 
 class DocumentProcessor:
@@ -58,10 +59,11 @@ class DocumentProcessor:
                 xml_bytes = sum(
                     i.file_size for i in archive.infolist() if i.filename.lower().endswith((".xml", ".rels"))
                 )
+                total_bytes = sum(i.file_size for i in archive.infolist())
         except zipfile.BadZipFile as exc:
             raise ValueError("Not a valid DOCX file") from exc
-        if xml_bytes > MAX_DOCX_XML_BYTES:
-            raise ValueError("DOCX text exceeds the unpacked size limit")
+        if xml_bytes > MAX_DOCX_XML_BYTES or total_bytes > MAX_DOCX_TOTAL_BYTES:
+            raise ValueError("DOCX content exceeds the unpacked size limit")
         doc = Document(file_path)
         text = ""
         for paragraph in doc.paragraphs:

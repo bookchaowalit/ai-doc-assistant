@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 from docx import Document
 
 import document_processor
-from demo_engine import DemoRAGEngine
+from demo_engine import DemoKnowledgeBaseFull, DemoRAGEngine, DemoSessionStore
 from document_processor import DocumentProcessor
 from rag_engine import NOT_FOUND_MESSAGE, RAGEngine, neutralize_boundaries
 
@@ -72,6 +72,27 @@ class DocumentTests(unittest.TestCase):
         self.assertIn("15 days", engine.query("How many days is annual leave?")["answer"])
         self.assertEqual((engine.total_documents, engine.total_chunks, engine.collection.count()), (2, 2, 2))
 
+    def test_a_failed_replacement_keeps_the_old_text(self) -> None:
+        engine = DemoRAGEngine()
+        self.addCleanup(engine.close)
+        engine.ingest_chunks([chunk("Annual leave is 10 days.", "p.txt")])
+        with (
+            patch.object(engine.collection, "upsert", side_effect=RuntimeError("write failed")),
+            self.assertRaises(RuntimeError),
+        ):
+            engine.ingest_chunks([chunk("Annual leave is 15 days.", "p.txt")])
+        self.assertIn("10 days", engine.query("How many days is annual leave?")["answer"])
+        self.assertEqual((engine.total_documents, engine.total_chunks), (1, 1))
+
+    def test_a_replacement_fits_when_the_demo_is_full(self) -> None:
+        store = DemoSessionStore(max_chunks=1)
+        self.addCleanup(store.reset)
+        browser = store.ingest(None, [chunk("Annual leave is 10 days.", "p.txt")])
+        store.ingest(browser, [chunk("Annual leave is 15 days.", "p.txt")])
+        self.assertIn("15 days", store.query(browser, "How many days is annual leave?", 3)["answer"])
+        with self.assertRaises(DemoKnowledgeBaseFull):
+            store.ingest(browser, [chunk("Other.", "q.txt")])
+
     def test_docx_over_the_unpacked_limit_is_refused_before_parsing(self) -> None:
         with TemporaryDirectory() as folder:
             path = Path(folder) / "a.docx"
@@ -79,13 +100,15 @@ class DocumentTests(unittest.TestCase):
             document.add_paragraph("Hello")
             document.save(str(path))
             self.assertEqual(DocumentProcessor().process(str(path), "a.docx")["total_chunks"], 1)
-            with (
-                patch.object(document_processor, "MAX_DOCX_XML_BYTES", 100),
-                patch.object(document_processor, "Document") as parse,
-                self.assertRaises(ValueError),
-            ):
-                DocumentProcessor().process(str(path), "a.docx")
-            parse.assert_not_called()
+            for limit in ("MAX_DOCX_XML_BYTES", "MAX_DOCX_TOTAL_BYTES"):
+                with (
+                    self.subTest(limit=limit),
+                    patch.object(document_processor, limit, 100),
+                    patch.object(document_processor, "Document") as parse,
+                ):
+                    with self.assertRaises(ValueError):
+                        DocumentProcessor().process(str(path), "a.docx")
+                    parse.assert_not_called()
 
     def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
         with TemporaryDirectory() as folder:

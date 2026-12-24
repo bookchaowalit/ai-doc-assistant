@@ -198,6 +198,8 @@ async def upload_document(
 
         # Process document
         result = doc_processor.process(temp_path, filename)
+        if not result["chunks"]:
+            raise ValueError("No text found in the document")  # accepting it would leave an earlier version in use
 
         # Generate embeddings and store
         try:

@@ -52,6 +52,10 @@ class UploadSafetyTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "Document exceeds the upload size limit")
         process.assert_not_called()
 
+    def test_document_without_text_is_refused(self) -> None:
+        response = client.post("/upload", files={"file": ("empty.txt", b"  \n ", "text/plain")})
+        self.assertEqual(response.status_code, 422)
+
     def test_valid_upload_uses_random_temp_file_and_cleans_it(self) -> None:
         captured_path: list[str] = []
 
@@ -59,7 +63,7 @@ class UploadSafetyTests(unittest.TestCase):
             captured_path.append(path)
             self.assertTrue(Path(path).is_file())
             self.assertEqual(filename, "safe.txt")
-            return {"chunks": []}
+            return {"chunks": [{"id": "safe.txt_chunk_0", "text": "synthetic", "metadata": {"source": "safe.txt"}}]}
 
         with (
             patch.object(main.doc_processor, "process", side_effect=fake_process),
@@ -72,7 +76,8 @@ class UploadSafetyTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["filename"], "safe.txt")
-        ingest.assert_called_once_with(None, [])
+        ingest.assert_called_once()
+        self.assertEqual([c["id"] for c in ingest.call_args.args[1]], ["safe.txt_chunk_0"])
         self.assertTrue(captured_path and not Path(captured_path[0]).exists())
 
     def test_document_errors_omit_the_filename_and_parser_message_from_logs(self) -> None:
