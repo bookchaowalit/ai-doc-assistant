@@ -198,6 +198,18 @@ class DocumentTests(unittest.TestCase):
             self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000)
         self.assertIn("15 days", result["text"])
 
+    def test_docx_without_a_body_is_refused(self) -> None:
+        source = io.BytesIO()
+        docx.Document().save(source)
+        root = b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.docx"
+            with zipfile.ZipFile(source) as original, zipfile.ZipFile(path, "w") as archive:
+                for name in original.namelist():
+                    archive.writestr(name, root if name == "word/document.xml" else original.read(name))
+            with self.assertRaises(ValueError):
+                DocumentProcessor().process(str(path), "a.docx")
+
     def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
         with TemporaryDirectory() as folder:
             path = Path(folder) / "a.docx"

@@ -83,15 +83,14 @@ class DocumentProcessor:
         except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
             raise ValueError("Not a valid DOCX file") from exc
         try:
-            doc = Document(bounded)
+            text = ""
+            for paragraph in Document(bounded).paragraphs:  # read lazily: a missing body fails here
+                text += paragraph.text + "\n"
+            return text
         except MemoryError:
             raise
         except Exception as exc:  # python-docx raises many types for a readable zip that is not a DOCX
             raise ValueError("Not a valid DOCX file") from exc
-        text = ""
-        for paragraph in doc.paragraphs:
-            text += paragraph.text + "\n"
-        return text
 
     def _chunk_text(self, text: str, filename: str) -> list[dict]:
         """Split text into overlapping chunks"""
