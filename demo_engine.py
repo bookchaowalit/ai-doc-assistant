@@ -77,10 +77,17 @@ class DemoRAGEngine(RAGEngine):
     def _embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
         return [hashed_embedding(t) for t in texts], 0
 
+    def net_new(self, chunks: list[dict]) -> int:
+        """How many chunks this upload adds once the version it replaces is gone."""
+        return len(chunks) - len(self._replaced_ids(chunks))
+
     def ingest_chunks(self, chunks: list[dict]) -> None:
-        if self.total_chunks + len(chunks) > DEMO_MAX_CHUNKS:
+        if self.total_chunks + self.net_new(chunks) > DEMO_MAX_CHUNKS:
             raise DemoKnowledgeBaseFull
         super().ingest_chunks(chunks)
+
+    def _build_context(self, documents: list, metadatas: list) -> str:
+        return "\n\n".join(documents)  # quoted verbatim, so no label
 
     def _generate_answer(self, question: str, context: str) -> tuple[str, float]:
         best = context.split("\n\n", 1)[0].strip()
@@ -135,10 +142,12 @@ class DemoSessionStore:
             if not chunks:
                 return None
             total = sum(session.engine.total_chunks for session in self._sessions.values())
-            if total + len(chunks) > self._max_chunks:
+            session = self._sessions.get(token or "")
+            added = session.engine.net_new(chunks) if session is not None else len(chunks)
+            if total + added > self._max_chunks:
                 raise DemoKnowledgeBaseFull
 
-            if (session := self._sessions.get(token or "")) is not None:
+            if session is not None:
                 session.engine.ingest_chunks(chunks)
                 return None
             if len(self._sessions) >= self._max_sessions:
