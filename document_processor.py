@@ -3,9 +3,16 @@ Document Processor — Extract text from PDFs and DOCX, chunk into segments
 """
 
 import re
+from zipfile import BadZipFile
 
 import pypdf
 from docx import Document
+from docx.opc.exceptions import PackageNotFoundError
+from pypdf.errors import FileNotDecryptedError, PyPdfError
+
+
+class UnreadableDocument(ValueError):
+    """The document cannot be used; the message is fixed text that is safe to show to the user"""
 
 
 class DocumentProcessor:
@@ -28,6 +35,10 @@ class DocumentProcessor:
         else:
             raise ValueError(f"Unsupported file type: {filename}")
 
+        # A scan or an empty file would otherwise look like a success that can answer nothing.
+        if not text.strip():
+            raise UnreadableDocument("No text was found in the document. Scanned pages are not supported.")
+
         # Chunk the text
         chunks = self._chunk_text(text, filename)
 
@@ -41,15 +52,23 @@ class DocumentProcessor:
     def _extract_pdf(self, file_path: str) -> str:
         """Extract text from PDF"""
         text = ""
-        with open(file_path, "rb") as f:
-            reader = pypdf.PdfReader(f)
-            for page in reader.pages:
-                text += page.extract_text() + "\n"
+        try:
+            with open(file_path, "rb") as f:
+                reader = pypdf.PdfReader(f)
+                for page in reader.pages:
+                    text += page.extract_text() + "\n"
+        except FileNotDecryptedError as exc:
+            raise UnreadableDocument("The PDF is locked") from exc
+        except PyPdfError as exc:
+            raise UnreadableDocument("The PDF is damaged or is not a PDF") from exc
         return text
 
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
-        doc = Document(file_path)
+        try:
+            doc = Document(file_path)
+        except (PackageNotFoundError, BadZipFile, KeyError, ValueError) as exc:
+            raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
         text = ""
         for paragraph in doc.paragraphs:
             text += paragraph.text + "\n"
