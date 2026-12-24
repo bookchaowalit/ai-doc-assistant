@@ -25,7 +25,7 @@ GPT4O_OUTPUT_PRICE_PER_1M = 10.00
 NO_EVIDENCE_DISTANCE_THRESHOLD = 0.35
 RETRIEVED_CONTEXT_START = "<retrieved_context>"
 RETRIEVED_CONTEXT_END = "</retrieved_context>"
-_BOUNDARY_TAG = re.compile(r"<(\s*/?\s*(?:user_question|retrieved_context)\b[^<>]*)(>?)", re.IGNORECASE)
+_BOUNDARY_TAG = re.compile(r"<(\s*(?:/\s*)?(?:user_question|retrieved_context)\b[^<>]*)(>?)", re.IGNORECASE)
 
 NOT_FOUND_MESSAGE = (
     "ไม่พบข้อมูลที่เกี่ยวข้องในเอกสารที่อัปโหลด / Not found in the uploaded documents — no supporting evidence was retrieved."
