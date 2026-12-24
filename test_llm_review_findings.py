@@ -1,6 +1,9 @@
 """Regressions for the 2026-12-25 LLM security self-review. No provider call is made."""
 
 import io
+import struct
+import tempfile
+import tracemalloc
 import unittest
 import zipfile
 from pathlib import Path
@@ -97,6 +100,20 @@ class DocumentTests(unittest.TestCase):
         self.assertNotIn("Old rule", str(result["sources"]))
         self.assertEqual((engine.total_chunks, engine.collection.count()), (1, 1))
 
+    def test_a_retry_after_a_failed_removal_counts_once(self) -> None:
+        engine = DemoRAGEngine()
+        self.addCleanup(engine.close)
+        engine.ingest_chunks(
+            [chunk("Old one.", "p.txt"), chunk("Old two.", "p.txt", 1), chunk("Old three.", "p.txt", 2)]
+        )
+        new = [chunk("Annual leave is 15 days.", "p.txt")]
+        with patch.object(engine.collection, "delete", side_effect=RuntimeError("delete failed")):
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    engine.ingest_chunks(new)
+        engine.ingest_chunks(new)
+        self.assertEqual((engine.total_documents, engine.total_chunks, engine.collection.count()), (1, 1, 1))
+
     def test_a_document_that_quotes_the_not_found_message_is_still_found(self) -> None:
         engine = DemoRAGEngine()
         self.addCleanup(engine.close)
@@ -126,6 +143,33 @@ class DocumentTests(unittest.TestCase):
             ):
                 DocumentProcessor().process(str(path), "a.docx")
             parse.assert_not_called()
+
+    def test_docx_that_lies_about_its_size_or_is_damaged_is_refused(self) -> None:
+        def docx(method: int = zipfile.ZIP_DEFLATED, body: bytes = b"x" * 5_000_000) -> bytes:
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as archive:
+                archive.writestr("word/document.xml", body, compress_type=method)
+            return out.getvalue()
+
+        lying = bytearray(docx())
+        struct.pack_into("<I", lying, lying.rfind(b"PK\x01\x02") + 24, 10)  # the size in the central directory
+        damaged = bytearray(docx())
+        damaged[60:160] = b"\xff" * 100
+        cases = {
+            "lying": bytes(lying),
+            "damaged": bytes(damaged),
+            "bzip2": docx(zipfile.ZIP_BZIP2),
+            "no parts": docx(body=b"x"),
+        }
+        for name, data in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "a.docx"
+                path.write_bytes(data)
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+                with self.assertRaises(ValueError):
+                    DocumentProcessor().process(str(path), "a.docx")
+                self.assertLess(tracemalloc.get_traced_memory()[1], 2_000_000)
 
     def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
         with TemporaryDirectory() as folder:

@@ -4,6 +4,7 @@ Document Processor — Extract text from PDFs and DOCX, chunk into segments
 
 import re
 import zipfile
+import zlib
 
 import pypdf
 from docx import Document
@@ -11,6 +12,21 @@ from docx import Document
 # A DOCX is a zip: a 108 KB file measured here unpacked to 31 MB of XML and took 640 MB to parse.
 # Every entry counts, because a file name does not say whether python-docx will parse it as XML.
 MAX_DOCX_UNPACKED_BYTES = 10 * 1024 * 1024
+
+
+def _check_docx_size(file_path: str) -> None:
+    """Unpack every entry in small pieces and count them: the sizes written in the file can lie."""
+    total = 0
+    with zipfile.ZipFile(file_path) as archive:
+        for info in archive.infolist():
+            # The only two methods a DOCX may use; zipfile cannot unpack the others in small pieces.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError("Unsupported compression in DOCX")
+            with archive.open(info) as entry:
+                while piece := entry.read(64 * 1024):
+                    total += len(piece)
+                    if total > MAX_DOCX_UNPACKED_BYTES:
+                        raise ValueError("DOCX content exceeds the unpacked size limit")
 
 
 class DocumentProcessor:
@@ -55,13 +71,15 @@ class DocumentProcessor:
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
         try:
-            with zipfile.ZipFile(file_path) as archive:
-                unpacked = sum(i.file_size for i in archive.infolist())
-        except zipfile.BadZipFile as exc:
+            _check_docx_size(file_path)
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
             raise ValueError("Not a valid DOCX file") from exc
-        if unpacked > MAX_DOCX_UNPACKED_BYTES:
-            raise ValueError("DOCX content exceeds the unpacked size limit")
-        doc = Document(file_path)
+        try:
+            doc = Document(file_path)
+        except MemoryError:
+            raise
+        except Exception as exc:  # python-docx raises many types for a readable zip that is not a DOCX
+            raise ValueError("Not a valid DOCX file") from exc
         text = ""
         for paragraph in doc.paragraphs:
             text += paragraph.text + "\n"

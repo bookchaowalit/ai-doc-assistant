@@ -90,9 +90,11 @@ class RAGEngine:
         return [item.embedding for item in response.data], response.usage.total_tokens
 
     def _replaced_ids(self, chunks: list[dict]) -> list[str]:
-        """Ids already stored for the file these chunks come from (one call ingests one file)."""
+        """Ids in use for the file these chunks come from (one call ingests one file). Replaced chunks
+        that still wait for removal are left out: they were already subtracted from the totals."""
         sources = {str(chunk["metadata"]["source"]) for chunk in chunks if chunk["metadata"].get("source")}
-        return [old for source in sources for old in self.collection.get(where={"source": source})["ids"]]
+        stored = [old for source in sources for old in self.collection.get(where={"source": source})["ids"]]
+        return [old for old in stored if old not in self._stale_ids]
 
     def ingest_chunks(self, chunks: list[dict]) -> None:
         """Generate embeddings and store chunks in vector database"""
