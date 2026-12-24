@@ -84,6 +84,25 @@ class DocumentTests(unittest.TestCase):
         self.assertIn("10 days", engine.query("How many days is annual leave?")["answer"])
         self.assertEqual((engine.total_documents, engine.total_chunks), (1, 1))
 
+    def test_old_text_is_never_used_after_a_failed_removal(self) -> None:
+        engine = DemoRAGEngine()
+        self.addCleanup(engine.close)
+        engine.ingest_chunks([chunk("Annual leave is 10 days.", "p.txt"), chunk("Old rule: 10 days.", "p.txt", 1)])
+        with patch.object(engine.collection, "delete", side_effect=RuntimeError("delete failed")):
+            with self.assertRaises(RuntimeError):
+                engine.ingest_chunks([chunk("Annual leave is 15 days.", "p.txt")])
+            with self.assertRaises(RuntimeError):
+                engine.query("How many days?")
+        result = engine.query("What is the old rule on days?", top_k=10)
+        self.assertNotIn("Old rule", str(result["sources"]))
+        self.assertEqual((engine.total_chunks, engine.collection.count()), (1, 1))
+
+    def test_a_document_that_quotes_the_not_found_message_is_still_found(self) -> None:
+        engine = DemoRAGEngine()
+        self.addCleanup(engine.close)
+        engine.ingest_chunks([chunk(f"The bot replies: {NOT_FOUND_MESSAGE}", "guide.txt")])
+        self.assertTrue(engine.query("What does the bot replies say not found in the uploaded documents?")["grounded"])
+
     def test_a_replacement_fits_when_the_demo_is_full(self) -> None:
         store = DemoSessionStore(max_chunks=1)
         self.addCleanup(store.reset)
@@ -100,15 +119,13 @@ class DocumentTests(unittest.TestCase):
             document.add_paragraph("Hello")
             document.save(str(path))
             self.assertEqual(DocumentProcessor().process(str(path), "a.docx")["total_chunks"], 1)
-            for limit in ("MAX_DOCX_XML_BYTES", "MAX_DOCX_TOTAL_BYTES"):
-                with (
-                    self.subTest(limit=limit),
-                    patch.object(document_processor, limit, 100),
-                    patch.object(document_processor, "Document") as parse,
-                ):
-                    with self.assertRaises(ValueError):
-                        DocumentProcessor().process(str(path), "a.docx")
-                    parse.assert_not_called()
+            with (
+                patch.object(document_processor, "MAX_DOCX_UNPACKED_BYTES", 100),
+                patch.object(document_processor, "Document") as parse,
+                self.assertRaises(ValueError),
+            ):
+                DocumentProcessor().process(str(path), "a.docx")
+            parse.assert_not_called()
 
     def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
         with TemporaryDirectory() as folder:

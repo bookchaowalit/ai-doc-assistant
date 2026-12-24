@@ -17,7 +17,7 @@ external users and no tenants.
 
 - FastAPI app with a single-page chat UI at `/`, `/upload`, `/query`, `/stats`, and health probes
   `/health`, `/healthz`, `/readyz`.
-- Upload bounds: allowed types, a safe single filename, 10 MiB limit, DOCX text limit of 5 MiB once
+- Upload bounds: allowed types, a safe single filename, 10 MiB limit, DOCX limit of 10 MiB once
   unpacked, temp file always removed. A file uploaded again replaces its earlier version.
 - Chunking (500 characters, 50 overlap) and in-memory ChromaDB retrieval with a no-evidence cut-off.
 - Access gate, per-client rate limit, daily cap on provider-backed requests, and a provider-free

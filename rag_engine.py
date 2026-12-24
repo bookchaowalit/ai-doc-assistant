@@ -69,6 +69,7 @@ class RAGEngine:
         )
         self.total_documents = 0
         self.total_chunks = 0
+        self._stale_ids: set[str] = set()
 
     @property
     def client(self) -> OpenAI:
@@ -116,13 +117,19 @@ class RAGEngine:
             metadatas=metadatas,
             ids=ids,
         )
-        if stale := [old for old in old_ids if old not in set(ids)]:
-            self.collection.delete(ids=stale)
-
+        self._stale_ids = (self._stale_ids | set(old_ids)) - set(ids)
         self.total_chunks -= len(old_ids)
         self.total_documents -= replaced_documents
         self.total_chunks += len(chunks)
         self.total_documents += 1
+        self._purge_stale()
+
+    def _purge_stale(self) -> None:
+        """Remove replaced chunks. Queries call it too, so if a removal failed they fail as well
+        instead of answering from the old text."""
+        if self._stale_ids:
+            self.collection.delete(ids=sorted(self._stale_ids))
+            self._stale_ids = set()
 
     def query(self, question: str, top_k: int = 3) -> dict:
         """Query the knowledge base and generate answer"""
@@ -138,6 +145,8 @@ class RAGEngine:
                 "cost_usd": 0.0,
                 "grounded": False,
             }
+
+        self._purge_stale()
 
         # Generate question embedding
         question_embeddings, embed_tokens = self._embed([question])
@@ -179,7 +188,7 @@ class RAGEngine:
         cost_usd += gen_cost
 
         # The model may still find the passages insufficient: that is not a grounded answer
-        if NOT_FOUND_MESSAGE in answer:
+        if answer.strip(' \n"') == NOT_FOUND_MESSAGE:
             return {
                 "answer": NOT_FOUND_MESSAGE,
                 "sources": [],
