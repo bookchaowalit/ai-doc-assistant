@@ -2,17 +2,45 @@
 Document Processor — Extract text from PDFs and DOCX, chunk into segments
 """
 
+import io
 import re
-from zipfile import BadZipFile
+import zipfile
+import zlib
 
 import pypdf
 from docx import Document
-from docx.opc.exceptions import PackageNotFoundError
 from pypdf.errors import FileNotDecryptedError, PyPdfError
 
 
 class UnreadableDocument(ValueError):
     """The document cannot be used; the message is fixed text that is safe to show to the user"""
+
+
+# A DOCX is a zip: a 108 KB file measured here unpacked to 31 MB of XML and took 640 MB to parse.
+# Every entry counts, because a file name does not say whether python-docx will parse it as XML.
+MAX_DOCX_UNPACKED_BYTES = 10 * 1024 * 1024
+
+
+def _bounded_docx(file_path: str) -> io.BytesIO:
+    """Copy the DOCX with only the bytes counted here. Sizes and checksums written in the file can lie,
+    and python-docx unpacks an entry in one go, so it must never see the original."""
+    total = 0
+    copy = io.BytesIO()
+    with zipfile.ZipFile(file_path) as archive, zipfile.ZipFile(copy, "w") as clean:
+        for info in archive.infolist():
+            # The only two methods a DOCX may use; zipfile cannot unpack the others in small pieces.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError("Unsupported compression in DOCX")
+            data = bytearray()
+            with archive.open(info) as entry:
+                while piece := entry.read(64 * 1024):
+                    total += len(piece)
+                    if total > MAX_DOCX_UNPACKED_BYTES:
+                        raise ValueError("DOCX content exceeds the unpacked size limit")
+                    data += piece
+            clean.writestr(info.filename, bytes(data))
+    copy.seek(0)
+    return copy
 
 
 class DocumentProcessor:
@@ -66,13 +94,18 @@ class DocumentProcessor:
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
         try:
-            doc = Document(file_path)
-        except (PackageNotFoundError, BadZipFile, KeyError, ValueError) as exc:
+            bounded = _bounded_docx(file_path)
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
             raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
-        text = ""
-        for paragraph in doc.paragraphs:
-            text += paragraph.text + "\n"
-        return text
+        try:
+            text = ""
+            for paragraph in Document(bounded).paragraphs:  # read lazily: a missing body fails here
+                text += paragraph.text + "\n"
+            return text
+        except MemoryError:
+            raise
+        except Exception as exc:  # python-docx raises many types for a readable zip that is not a DOCX
+            raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
 
     def _chunk_text(self, text: str, filename: str) -> list[dict]:
         """Split text into overlapping chunks"""
