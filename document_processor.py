@@ -3,9 +3,13 @@ Document Processor — Extract text from PDFs and DOCX, chunk into segments
 """
 
 import re
+import zipfile
 
 import pypdf
 from docx import Document
+
+# A DOCX is a zip: a 108 KB file measured here unpacked to 31 MB of XML and took 640 MB to parse.
+MAX_DOCX_XML_BYTES = 5 * 1024 * 1024
 
 
 class DocumentProcessor:
@@ -49,6 +53,15 @@ class DocumentProcessor:
 
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
+        try:
+            with zipfile.ZipFile(file_path) as archive:
+                xml_bytes = sum(
+                    i.file_size for i in archive.infolist() if i.filename.lower().endswith((".xml", ".rels"))
+                )
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Not a valid DOCX file") from exc
+        if xml_bytes > MAX_DOCX_XML_BYTES:
+            raise ValueError("DOCX text exceeds the unpacked size limit")
         doc = Document(file_path)
         text = ""
         for paragraph in doc.paragraphs:

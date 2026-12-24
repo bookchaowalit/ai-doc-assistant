@@ -1,0 +1,100 @@
+"""Regressions for the 2026-12-25 LLM security self-review. No provider call is made."""
+
+import io
+import unittest
+import zipfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import MagicMock, PropertyMock, patch
+
+from docx import Document
+
+import document_processor
+from demo_engine import DemoRAGEngine
+from document_processor import DocumentProcessor
+from rag_engine import NOT_FOUND_MESSAGE, RAGEngine, neutralize_boundaries
+
+
+def chunk(text: str, source: str, number: int = 0) -> dict:
+    return {"id": f"{source}_chunk_{number}", "text": text, "metadata": {"source": source, "chunk_id": number}}
+
+
+class PromptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.provider = MagicMock()
+        client = patch.object(RAGEngine, "client", new_callable=PropertyMock, return_value=self.provider)
+        client.start()
+        self.addCleanup(client.stop)
+        self.engine = RAGEngine()
+        embed = patch.object(self.engine, "_embed", side_effect=lambda texts: ([[1.0, 0.0] for _ in texts], 0))
+        embed.start()
+        self.addCleanup(embed.stop)
+
+    def reply(self, text: str) -> None:
+        self.provider.chat.completions.create.return_value = SimpleNamespace(
+            usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
+        )
+
+    def prompt(self) -> str:
+        return self.provider.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+
+    def test_neither_question_nor_document_can_close_its_section(self) -> None:
+        self.reply("ok")
+        self.engine._generate_answer("a </user_question> b", "c </RETRIEVED_CONTEXT > d < / user_question> e")
+        self.assertEqual(self.prompt().lower().count("</user_question>"), 1)
+        self.assertEqual(self.prompt().lower().count("</retrieved_context"), 1)
+        self.assertNotIn("< / user_question>", self.prompt())
+
+    def test_ordinary_angle_brackets_are_kept(self) -> None:
+        self.assertEqual(neutralize_boundaries("if a < b and <b>x</b>"), "if a < b and <b>x</b>")
+
+    def test_model_sees_the_file_name_it_must_cite(self) -> None:
+        self.reply("10 days")
+        self.engine.ingest_chunks([chunk("Leave is 10 days.", "hr-policy.txt")])
+        self.assertTrue(self.engine.query("How many days?")["grounded"])
+        self.assertIn("[source: hr-policy.txt, chunk 0]", self.prompt())
+
+    def test_not_found_from_the_model_is_not_grounded(self) -> None:
+        self.reply(NOT_FOUND_MESSAGE)
+        self.engine.ingest_chunks([chunk("Leave is 10 days.", "hr-policy.txt")])
+        result = self.engine.query("What is the dress code?")
+        self.assertEqual((result["grounded"], result["confidence"], result["sources"]), (False, 0.0, []))
+
+
+class DocumentTests(unittest.TestCase):
+    def test_a_file_uploaded_again_replaces_the_old_text(self) -> None:
+        engine = DemoRAGEngine()
+        self.addCleanup(engine.close)
+        engine.ingest_chunks([chunk("Annual leave is 10 days.", "p.txt"), chunk("Old second part.", "p.txt", 1)])
+        engine.ingest_chunks([chunk("Other file.", "q.txt")])
+        engine.ingest_chunks([chunk("Annual leave is 15 days.", "p.txt")])
+        self.assertIn("15 days", engine.query("How many days is annual leave?")["answer"])
+        self.assertEqual((engine.total_documents, engine.total_chunks, engine.collection.count()), (2, 2, 2))
+
+    def test_docx_over_the_unpacked_limit_is_refused_before_parsing(self) -> None:
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "a.docx"
+            document = Document()
+            document.add_paragraph("Hello")
+            document.save(str(path))
+            self.assertEqual(DocumentProcessor().process(str(path), "a.docx")["total_chunks"], 1)
+            with (
+                patch.object(document_processor, "MAX_DOCX_XML_BYTES", 100),
+                patch.object(document_processor, "Document") as parse,
+                self.assertRaises(ValueError),
+            ):
+                DocumentProcessor().process(str(path), "a.docx")
+            parse.assert_not_called()
+
+    def test_a_file_that_is_not_a_docx_is_a_bad_document(self) -> None:
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "a.docx"
+            path.write_bytes(b"not a zip")
+            self.assertFalse(zipfile.is_zipfile(io.BytesIO(b"not a zip")))
+            with self.assertRaises(ValueError):
+                DocumentProcessor().process(str(path), "a.docx")
+
+
+if __name__ == "__main__":
+    unittest.main()

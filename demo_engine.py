@@ -82,6 +82,9 @@ class DemoRAGEngine(RAGEngine):
             raise DemoKnowledgeBaseFull
         super().ingest_chunks(chunks)
 
+    def _build_context(self, documents: list, metadatas: list) -> str:
+        return "\n\n".join(documents)  # quoted verbatim, so no label
+
     def _generate_answer(self, question: str, context: str) -> tuple[str, float]:
         best = context.split("\n\n", 1)[0].strip()
         if len(best) > 600:
