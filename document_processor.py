@@ -9,7 +9,7 @@ import zlib
 
 import pypdf
 from docx import Document
-from pypdf.errors import DependencyError, FileNotDecryptedError, PyPdfError
+from pypdf.errors import DependencyError, FileNotDecryptedError
 
 
 class UnreadableDocument(ValueError):
@@ -87,9 +87,13 @@ class DocumentProcessor:
                     text += page.extract_text() + "\n"
         except FileNotDecryptedError as exc:
             raise UnreadableDocument("The PDF is locked") from exc
-        except DependencyError as exc:  # AES needs a library this service does not carry
-            raise UnreadableDocument("The PDF is encrypted. Save a copy without encryption and try again.") from exc
-        except PyPdfError as exc:
+        except (DependencyError, NotImplementedError) as exc:  # AES needs a library this service does not carry
+            raise UnreadableDocument(
+                "The PDF uses encryption or a format that is not supported. Save a copy without encryption and try again."
+            ) from exc
+        except (MemoryError, OSError):
+            raise
+        except Exception as exc:  # pypdf raises many types (KeyError, TypeError, ...) for a broken structure
             raise UnreadableDocument("The PDF is damaged or is not a PDF") from exc
         return text
 
