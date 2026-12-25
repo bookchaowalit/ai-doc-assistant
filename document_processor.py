@@ -9,6 +9,12 @@ import zlib
 
 import pypdf
 from docx import Document
+from pypdf.errors import DependencyError, FileNotDecryptedError
+
+
+class UnreadableDocument(ValueError):
+    """The document cannot be used; the message is fixed text that is safe to show to the user"""
+
 
 # A DOCX is a zip: a 108 KB file measured here unpacked to 31 MB of XML and took 640 MB to parse.
 # Every entry counts, because a file name does not say whether python-docx will parse it as XML.
@@ -57,6 +63,10 @@ class DocumentProcessor:
         else:
             raise ValueError(f"Unsupported file type: {filename}")
 
+        # A scan or an empty file would otherwise look like a success that can answer nothing.
+        if not text.strip():
+            raise UnreadableDocument("No text was found in the document. Scanned pages are not supported.")
+
         # Chunk the text
         chunks = self._chunk_text(text, filename)
 
@@ -71,17 +81,29 @@ class DocumentProcessor:
         """Extract text from PDF"""
         text = ""
         with open(file_path, "rb") as f:
-            reader = pypdf.PdfReader(f)
-            for page in reader.pages:
+            content = io.BytesIO(f.read())  # after this, an OSError comes from the PDF and not from the disk
+        try:
+            for page in pypdf.PdfReader(content).pages:
                 text += page.extract_text() + "\n"
+        except FileNotDecryptedError as exc:
+            raise UnreadableDocument("The PDF is locked") from exc
+        except (DependencyError, NotImplementedError) as exc:  # AES needs a library this service does not carry
+            raise UnreadableDocument(
+                "The PDF uses encryption or a format that is not supported. Save a copy without encryption and try again."
+            ) from exc
+        except MemoryError:
+            raise
+        except Exception as exc:  # pypdf raises many types (KeyError, TypeError, ...) for a broken structure
+            raise UnreadableDocument("The PDF is damaged or is not a PDF") from exc
         return text
 
     def _extract_docx(self, file_path: str) -> str:
         """Extract text from DOCX"""
         try:
             bounded = _bounded_docx(file_path)
-        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
-            raise ValueError("Not a valid DOCX file") from exc
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            # RuntimeError: encrypted. UnicodeDecodeError: a broken entry name
+            raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
         try:
             text = ""
             for paragraph in Document(bounded).paragraphs:  # read lazily: a missing body fails here
@@ -90,7 +112,7 @@ class DocumentProcessor:
         except MemoryError:
             raise
         except Exception as exc:  # python-docx raises many types for a readable zip that is not a DOCX
-            raise ValueError("Not a valid DOCX file") from exc
+            raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
 
     def _chunk_text(self, text: str, filename: str) -> list[dict]:
         """Split text into overlapping chunks"""

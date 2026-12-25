@@ -21,7 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from access import AccessMode, access_mode
 from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSessionStore
-from document_processor import DocumentProcessor
+from document_processor import DocumentProcessor, UnreadableDocument
 from limits import MemoryCounterStore, check_limits
 from observability import init_sentry
 from provider_policy import LIVE_FIXTURES, LIVE_QUESTIONS, live_provider_enabled
@@ -236,6 +236,9 @@ async def upload_document(
         }
     except HTTPException:
         raise
+    except UnreadableDocument as exc:
+        logger.warning("Rejected document (%s)", type(exc).__name__)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (UnicodeDecodeError, ValueError) as exc:
         logger.warning("Rejected document (%s)", type(exc).__name__)
         raise HTTPException(status_code=422, detail="Document could not be processed") from exc
