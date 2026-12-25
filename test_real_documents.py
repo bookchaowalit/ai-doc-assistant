@@ -36,6 +36,24 @@ def make_pdf(text: str | None = None, locked: bool = False) -> bytes:
     return out.getvalue()
 
 
+def make_aes_pdf() -> bytes:
+    """A PDF encrypted with AES-256. Written by hand: pypdf needs an extra library to make one."""
+
+    def zeros(length: int) -> str:
+        return f"<{'00' * length}>"
+
+    return (
+        "%PDF-2.0\n"
+        "1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n"
+        "2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n"
+        "3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>> endobj\n"
+        f"4 0 obj <</Filter/Standard/V 5/R 6/Length 256/P -4/O {zeros(48)}/U {zeros(48)}"
+        f"/OE {zeros(32)}/UE {zeros(32)}/Perms {zeros(16)}"
+        "/CF<</StdCF<</CFM/AESV3/Length 32/AuthEvent/DocOpen>>>>/StmF/StdCF/StrF/StdCF>> endobj\n"
+        f"trailer <</Root 1 0 R/Encrypt 4 0 R/Size 5/ID[{zeros(16)}{zeros(16)}]>>\nstartxref\n0\n%%EOF\n"
+    ).encode()
+
+
 def make_docx(text: str) -> bytes:
     document = Document()
     document.add_paragraph(text)
@@ -66,6 +84,7 @@ class RealDocumentTests(unittest.TestCase):
             ("broken.pdf", b"%PDF-1.7 nonsense", "damaged"),
             ("empty.pdf", b"", "damaged"),
             ("locked.pdf", make_pdf("private", locked=True), "locked"),
+            ("aes.pdf", make_aes_pdf(), "encrypted"),
             ("broken.docx", b"not a zip", "damaged"),
             ("scan.pdf", make_pdf(), "No text"),
             ("blank.txt", b"  \n", "No text"),
