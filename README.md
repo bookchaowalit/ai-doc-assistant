@@ -28,6 +28,48 @@ DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP=1 uv run uvicorn main:app --port 8000
 3. After provider approval under DEC-AIDOC-004, set the live variables below in the shell or a
    local `.env` (never commit it).
 
+## Reviewer walkthrough
+
+A short tour in demo mode: no provider key, no AI provider call.
+
+### Try it
+
+1. Run the two commands in "Quick Start" from the repository root, then open `http://localhost:8000`.
+2. Click **Upload Document** and choose
+   [`sample-documents/company-policy.txt`](sample-documents/company-policy.txt), a synthetic HR handbook.
+3. Ask `วันลาพักร้อนกี่วัน` ("How many days of annual leave?").
+4. Open the **sources** line under the answer.
+
+The answer is a notice that no AI model was called, then one passage quoted from the handbook. It is
+the whole best-matching chunk, not a short reply. Each source reads `[n] company-policy.txt (chunk m)`:
+the uploaded file, and the position of a retrieved chunk in it, counted from 0. In demo mode `[1]` is
+the quoted passage; the others are the next closest chunks. To check the answer, compare the quote
+with item 2.3 (`ลาพักร้อน`) of the handbook. [`test_demo_engine.py`](test_demo_engine.py) asks this same
+question and checks that the first source is `company-policy.txt`.
+
+### How a document becomes a cited answer
+
+| Step | What happens | Source |
+|---|---|---|
+| 1. Upload | `/upload` checks the file name, type and size. | [`main.py`](main.py) |
+| 2. Extract and chunk | Text is extracted, whitespace is collapsed, and the text is cut into chunks of up to 500 characters with a 50-character overlap. Each chunk keeps its file name and number. | [`document_processor.py`](document_processor.py) |
+| 3. Embed | Demo mode turns each chunk into a local hashed vector of its words and character trigrams. | [`demo_engine.py`](demo_engine.py) |
+| 4. Store | Vectors, text and metadata go into an in-memory ChromaDB collection, one per demo session. | [`rag_engine.py`](rag_engine.py), [`demo_engine.py`](demo_engine.py) |
+| 5. Retrieve | `/query` embeds the question the same way and gets the closest chunks (3 by default). If even the best one is too far away, the answer is "not found" with no sources. | [`rag_engine.py`](rag_engine.py) |
+| 6. Answer | Demo mode quotes the best chunk. Live mode sends the chunks to the OpenAI model and tells it to cite them. | [`demo_engine.py`](demo_engine.py), [`rag_engine.py`](rag_engine.py) |
+| 7. Cite | The response lists the file name, chunk number and text of every retrieved chunk. The page shows the file name and chunk number. | [`rag_engine.py`](rag_engine.py), [`static/index.html`](static/index.html) |
+
+### Current limits
+
+- The web page always uses demo mode, because it sends no access token.
+- Demo retrieval matches words and characters, not meaning, so a paraphrase can return "not found".
+- The distance cut-off checks only the best chunk, so the other listed sources may be unrelated.
+- Citations give a chunk number, not a page or line number.
+- Scanned PDFs are not supported (no OCR), DOCX tables are not read, and TXT files must be UTF-8.
+- Files are limited to 10 MiB and questions to 2,000 characters.
+- Indexes are in memory: a demo session expires after an hour, and a restart clears everything.
+- Live mode accepts only the bundled documents and fixed questions (see "Live evaluation inputs").
+
 ## Access and spend control
 
 The provider key is never spent for anonymous callers.
