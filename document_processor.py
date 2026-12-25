@@ -80,18 +80,18 @@ class DocumentProcessor:
     def _extract_pdf(self, file_path: str) -> str:
         """Extract text from PDF"""
         text = ""
+        with open(file_path, "rb") as f:
+            content = io.BytesIO(f.read())  # after this, an OSError comes from the PDF and not from the disk
         try:
-            with open(file_path, "rb") as f:
-                reader = pypdf.PdfReader(f)
-                for page in reader.pages:
-                    text += page.extract_text() + "\n"
+            for page in pypdf.PdfReader(content).pages:
+                text += page.extract_text() + "\n"
         except FileNotDecryptedError as exc:
             raise UnreadableDocument("The PDF is locked") from exc
         except (DependencyError, NotImplementedError) as exc:  # AES needs a library this service does not carry
             raise UnreadableDocument(
                 "The PDF uses encryption or a format that is not supported. Save a copy without encryption and try again."
             ) from exc
-        except (MemoryError, OSError):
+        except MemoryError:
             raise
         except Exception as exc:  # pypdf raises many types (KeyError, TypeError, ...) for a broken structure
             raise UnreadableDocument("The PDF is damaged or is not a PDF") from exc
@@ -101,7 +101,8 @@ class DocumentProcessor:
         """Extract text from DOCX"""
         try:
             bounded = _bounded_docx(file_path)
-        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:  # RuntimeError: encrypted
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            # RuntimeError: encrypted. UnicodeDecodeError: a broken entry name
             raise UnreadableDocument("The DOCX is damaged or is not a DOCX") from exc
         try:
             text = ""

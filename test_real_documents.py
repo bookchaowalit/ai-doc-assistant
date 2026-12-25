@@ -3,6 +3,7 @@
 import io
 import unittest
 import uuid
+import zipfile
 
 import pypdf
 from docx import Document
@@ -62,6 +63,14 @@ def make_docx(text: str) -> bytes:
     return out.getvalue()
 
 
+def make_bad_name_zip() -> bytes:
+    """A zip that says its entry name is UTF-8 when it is not."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("\u00e9\u00e9.xml", "x")
+    return out.getvalue().replace("\u00e9\u00e9".encode(), b"\xff\xff\xff\xff")
+
+
 class RealDocumentTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(main.app, base_url="https://testserver")
@@ -86,7 +95,9 @@ class RealDocumentTests(unittest.TestCase):
             ("locked.pdf", make_pdf("private", locked=True), "locked"),
             ("aes.pdf", make_aes_pdf(), "encryption"),
             ("certificate.pdf", make_aes_pdf().replace(b"/Standard", b"/Adobe.PubSec"), "encryption"),
+            ("bad-offset.pdf", make_pdf("x").replace(b"trailer\n<<", b"trailer\n<<\n/Prev -1"), "damaged"),
             ("broken.docx", b"not a zip", "damaged"),
+            ("bad-name.docx", make_bad_name_zip(), "damaged"),
             ("scan.pdf", make_pdf(), "No text"),
             ("blank.txt", b"  \n", "No text"),
         ):
