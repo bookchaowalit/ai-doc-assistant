@@ -53,7 +53,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.12.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.4.0" },
     { name = "numpy", specifier = "<2.0" },
-    { name = "openai", specifier = ">=1.50" },
+    { name = "openai", specifier = ">=1.58" },
     { name = "orjson", specifier = ">=3.11.5" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pypdf", specifier = ">=7.2.0" },
