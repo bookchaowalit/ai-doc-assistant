@@ -15,10 +15,10 @@ from provider_policy import live_provider_enabled
 # Pricing is an estimate (USD per 1M tokens) for the "show basic cost" acceptance
 # criterion — good enough to size a per-query cost, not a billing-accurate figure.
 EMBEDDING_MODEL = "text-embedding-3-small"
-CHAT_MODEL = "gpt-4o"
+CHAT_MODEL = "gpt-6-luna"
 EMBEDDING_PRICE_PER_1M = 0.02  # text-embedding-3-small
-GPT4O_INPUT_PRICE_PER_1M = 2.50
-GPT4O_OUTPUT_PRICE_PER_1M = 10.00
+CHAT_INPUT_PRICE_PER_1M = 0.10  # CHAT_MODEL, read 2026-12-28; change together with it
+CHAT_OUTPUT_PRICE_PER_1M = 0.50
 
 # Cosine distance above this is treated as "no relevant evidence" and answered
 # with a fixed "not found" response instead of calling the LLM (also saves cost).
@@ -254,15 +254,17 @@ Answer in Thai or English based on the user question and always cite the relevan
                 {"role": "system", "content": system_instruction},
                 {"role": "user", "content": prompt},
             ],
+            # GPT-6 takes a temperature only with reasoning off; off also leaves the whole limit for the answer.
+            reasoning_effort="none",
             temperature=0.3,
-            max_tokens=500,
+            max_completion_tokens=500,
         )
 
         usage = response.usage
         cost = 0.0
         if usage is not None:
-            cost = (usage.prompt_tokens / 1_000_000) * GPT4O_INPUT_PRICE_PER_1M
-            cost += (usage.completion_tokens / 1_000_000) * GPT4O_OUTPUT_PRICE_PER_1M
+            cost = (usage.prompt_tokens / 1_000_000) * CHAT_INPUT_PRICE_PER_1M
+            cost += (usage.completion_tokens / 1_000_000) * CHAT_OUTPUT_PRICE_PER_1M
 
         return response.choices[0].message.content or NOT_FOUND_MESSAGE, cost
 

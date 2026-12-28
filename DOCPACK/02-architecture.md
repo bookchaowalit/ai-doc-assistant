@@ -27,7 +27,7 @@ flowchart LR
 |---|---|---|
 | API + UI host | FastAPI, CORS allow-list จาก `CORS_ALLOW_ORIGINS`, เสิร์ฟ `static/index.html` ที่ `/` | `main.py` |
 | Document processor | อ่าน PDF (PyPDF2), DOCX (python-docx), TXT แล้วตัด chunk ขนาด 500 อักขระ overlap 50 | `document_processor.py` |
-| RAG engine | สร้าง embedding (`text-embedding-3-small`), ค้น Chroma (cosine), ตัดสิน no-evidence เมื่อ distance > 0.35, สร้างคำตอบด้วย `gpt-4o` (temperature 0.3), คำนวณ cost/latency | `rag_engine.py` |
+| RAG engine | สร้าง embedding (`text-embedding-3-small`), ค้น Chroma (cosine), ตัดสิน no-evidence เมื่อ distance > 0.35, สร้างคำตอบด้วย `gpt-6-luna` (temperature 0.3), คำนวณ cost/latency | `rag_engine.py` |
 | Prompt boundary | ห่อ context ใน `<retrieved_context>` และสั่งให้ถือเป็นข้อมูลที่ไม่น่าเชื่อถือ | `rag_engine.py` |
 | OpenAI client | สร้างแบบ lazy — health/readiness ไม่ต้องใช้ key; upload/query คืน 503 ถ้าไม่มี key | `rag_engine.py`, `main.py` |
 
@@ -46,7 +46,7 @@ sequenceDiagram
   API->>RAG: query
   RAG->>OAI: embed question
   RAG->>RAG: ค้น Chroma, distance เกิน 0.35 = ไม่พบ
-  RAG->>OAI: gpt-4o ตอบจาก context
+  RAG->>OAI: gpt-6-luna ตอบจาก context
   API-->>U: answer, sources, confidence, latency_ms, cost_usd, grounded
 ```
 

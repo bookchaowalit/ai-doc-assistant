@@ -34,8 +34,8 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
 
 ## AI
 
-- **Provider and models (live mode):** OpenAI, `text-embedding-3-small` for embeddings and `gpt-4o`
-  (temperature 0.3, max 500 output tokens) for answers. Model ids are constants in `rag_engine.py`.
+- **Provider and models (live mode):** OpenAI, `text-embedding-3-small` for embeddings and `gpt-6-luna`
+  (reasoning off, temperature 0.3, max 500 output tokens) for answers. Model ids are constants in `rag_engine.py`.
 - **Who can spend the key:** only callers that send `Authorization: Bearer <DOC_ASSISTANT_ACCESS_TOKEN>`
   (the server token must be at least 24 characters; compared in constant time). Everyone else, and
   everyone when the token is unset or short, gets demo mode.

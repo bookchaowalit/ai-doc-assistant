@@ -13,7 +13,7 @@ related: 01-prd.md, 02-architecture.md, 03-nfr-security.md, 04-runbook.md, 05-sr
 
 ## สรุประบบ
 
-AI Doc Assistant (engagement `ai-doc-assistant`, task `#1969`) เป็นแอป FastAPI สาธิตแนวคิด "RAG-as-a-Service": ผู้ใช้อัปโหลดเอกสาร `.txt`/`.pdf`/`.docx` ระบบตัดเป็น chunk สร้าง embedding ด้วย OpenAI `text-embedding-3-small` เก็บใน ChromaDB แล้วตอบคำถามภาษาไทย/อังกฤษด้วย `gpt-4o` พร้อมแหล่งอ้างอิง ค่า latency และต้นทุนต่อคำถาม ถ้าไม่พบหลักฐานจะตอบ "ไม่พบ" (`grounded=false`) แทนการเดา มีหน้าแชต HTML ในตัว ระบบเป็น pilot ภายในของ Solo Empire ใช้กับเอกสารสังเคราะห์เท่านั้น และยังไม่อนุมัติให้ใช้กับลูกค้า สาธารณะ หรือ production
+AI Doc Assistant (engagement `ai-doc-assistant`, task `#1969`) เป็นแอป FastAPI สาธิตแนวคิด "RAG-as-a-Service": ผู้ใช้อัปโหลดเอกสาร `.txt`/`.pdf`/`.docx` ระบบตัดเป็น chunk สร้าง embedding ด้วย OpenAI `text-embedding-3-small` เก็บใน ChromaDB แล้วตอบคำถามภาษาไทย/อังกฤษด้วย `gpt-6-luna` พร้อมแหล่งอ้างอิง ค่า latency และต้นทุนต่อคำถาม ถ้าไม่พบหลักฐานจะตอบ "ไม่พบ" (`grounded=false`) แทนการเดา มีหน้าแชต HTML ในตัว ระบบเป็น pilot ภายในของ Solo Empire ใช้กับเอกสารสังเคราะห์เท่านั้น และยังไม่อนุมัติให้ใช้กับลูกค้า สาธารณะ หรือ production
 
 ## สถานะปัจจุบัน
 

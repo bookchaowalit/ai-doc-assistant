@@ -157,7 +157,7 @@ Client → FastAPI → Document Processor → ChromaDB (in memory)
 
 - **Backend**: FastAPI (Python)
 - **Vector DB**: ChromaDB
-- **LLM**: OpenAI GPT-4o
+- **LLM**: OpenAI `gpt-6-luna`
 - **Embeddings**: OpenAI text-embedding-3-small
 - **Document Parsing**: pypdf, python-docx
 
