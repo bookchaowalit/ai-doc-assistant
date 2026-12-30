@@ -21,8 +21,9 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
+
+import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCUST = "locust==2.49.0"
@@ -73,9 +74,9 @@ def main() -> int:
         try:
             for _ in range(200):
                 try:
-                    urllib.request.urlopen(f"{base}/healthz", timeout=1)
+                    httpx.get(f"{base}/healthz", timeout=1).raise_for_status()
                     break
-                except OSError:
+                except httpx.HTTPError:
                     time.sleep(0.1)
             out = Path(tmp) / "stats"
             command = [uvx, "--from", LOCUST, "locust", "--headless", "--only-summary"]

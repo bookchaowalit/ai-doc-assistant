@@ -51,12 +51,17 @@ class LiveEdges(unittest.TestCase):
 
     def test_a_spoiled_counter_stops_paid_calls(self) -> None:
         self.assertTrue(self.ask(NOON).ok)
-        for spoiled in (("used", "'x'"), ("reset_at", "'x'"), ("reset_at", str(10**12))):
+        daily = "WHERE bucket = 'daily'"
+        for spoil in (
+            f"UPDATE live_budget SET used = 'x' {daily}",
+            f"UPDATE live_budget SET reset_at = 'x' {daily}",
+            f"UPDATE live_budget SET reset_at = 1000000000000 {daily}",
+        ):
             with closing(sqlite3.connect(self.path)) as database, database:
                 database.execute("PRAGMA ignore_check_constraints = ON")
                 database.execute("UPDATE live_budget SET used = 1, reset_at = ?", (20_001 * DAY,))
-                database.execute(f"UPDATE live_budget SET {spoiled[0]} = {spoiled[1]} WHERE bucket = 'daily'")
-            self.assertEqual(self.ask(NOON).status, 503, spoiled)
+                database.execute(spoil)
+            self.assertEqual(self.ask(NOON).status, 503, spoil)
 
     def test_a_missing_default_folder_is_not_made_for_a_chosen_path(self) -> None:
         missing = Path(self.path).parent / "not-there" / "budget.sqlite3"
