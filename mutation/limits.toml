@@ -1,0 +1,12 @@
+[cosmic-ray]
+module-path = "limits.py"
+timeout = 90.0
+excluded-modules = []
+test-command = ".venv/bin/python -B -m pytest -x -q test_spend_limits.py test_access_gate.py"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.operators-filter]
+# "X | None" in annotations is never run (postponed annotations), so changing it proves nothing.
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]

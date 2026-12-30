@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from anyio import CapacityLimiter, to_thread
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -56,6 +57,8 @@ doc_processor = DocumentProcessor()
 rag_engine = RAGEngine()
 demo_sessions = DemoSessionStore()
 limit_store = MemoryCounterStore()
+# One document at a time, so parsing never needs more memory than one document does.
+parse_limiter = CapacityLimiter(1)
 
 
 def reset_runtime_state() -> None:
@@ -193,11 +196,12 @@ async def upload_document(
             raise HTTPException(status_code=413, detail="Document exceeds the upload size limit")
 
         with tempfile.NamedTemporaryFile(mode="wb", prefix="ai-doc-", suffix=extension, delete=False) as temp_file:
+            temp_path = temp_file.name  # first, so a failed write (full disk) is cleaned up too
             temp_file.write(content)
-            temp_path = temp_file.name
 
         # Process document
-        result = doc_processor.process(temp_path, filename)
+        # Off the event loop: a large document must not stop health checks and other callers.
+        result = await to_thread.run_sync(doc_processor.process, temp_path, filename, limiter=parse_limiter)
         if not result["chunks"]:
             raise ValueError("No text found in the document")  # accepting it would leave an earlier version in use
 
@@ -206,7 +210,7 @@ async def upload_document(
             if mode == "live":
                 rag_engine.ingest_chunks(result["chunks"])
             else:
-                token = demo_sessions.ingest(request.cookies.get(cookie), result["chunks"])
+                token = await run_in_threadpool(demo_sessions.ingest, request.cookies.get(cookie), result["chunks"])
                 if token is not None:
                     response.set_cookie(
                         cookie,
@@ -271,7 +275,9 @@ async def query_knowledge_base(
             result = rag_engine.query(body.question, top_k=body.top_k)
         else:
             cookie, _ = _demo_cookie(request)
-            result = demo_sessions.query(request.cookies.get(cookie), body.question, body.top_k)
+            result = await run_in_threadpool(
+                demo_sessions.query, request.cookies.get(cookie), body.question, body.top_k
+            )
         return QueryResponse(**result, mode=mode)
     except RuntimeError as exc:
         if "OPENAI_API_KEY is not set" in str(exc):
@@ -297,7 +303,7 @@ async def get_stats(
         stats = rag_engine.get_stats()
     else:
         cookie, _ = _demo_cookie(request)
-        stats = demo_sessions.get_stats(request.cookies.get(cookie))
+        stats = await run_in_threadpool(demo_sessions.get_stats, request.cookies.get(cookie))
     return {**stats, "mode": mode}
 
 
