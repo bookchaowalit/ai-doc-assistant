@@ -2,7 +2,7 @@
 module-path = "access.py"
 timeout = 90.0
 excluded-modules = []
-test-command = ".venv/bin/python -B -m pytest -x -q test_spend_limits.py test_access_gate.py"
+test-command = ".venv/bin/python -B -m pytest -x -q test_spend_limits.py test_access_gate.py test_limit_edges.py"
 
 [cosmic-ray.distributor]
 name = "local"
