@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from access import AccessMode, access_mode
 from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSessionStore
@@ -44,6 +45,26 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# An upload is held in memory and on disk while it waits to be read, so only a few are taken in at once.
+MAX_OPEN_UPLOADS = 8
+upload_slots = CapacityLimiter(MAX_OPEN_UPLOADS)
+
+
+class UploadGate:
+    """Leaves an upload's body unread until there is room for it, so the sender waits instead of the server."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/upload":
+            await self.app(scope, receive, send)
+            return
+        async with upload_slots:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(UploadGate)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -59,6 +80,9 @@ demo_sessions = DemoSessionStore()
 limit_store = MemoryCounterStore()
 # One document at a time, so parsing never needs more memory than one document does.
 parse_limiter = CapacityLimiter(1)
+# The demo index serves one call at a time (it holds a lock). One thread for it, so that calls waiting
+# their turn wait on the event loop instead of filling the shared threads.
+index_limiter = CapacityLimiter(1)
 
 
 def reset_runtime_state() -> None:
@@ -210,7 +234,9 @@ async def upload_document(
             if mode == "live":
                 rag_engine.ingest_chunks(result["chunks"])
             else:
-                token = await run_in_threadpool(demo_sessions.ingest, request.cookies.get(cookie), result["chunks"])
+                token = await to_thread.run_sync(
+                    demo_sessions.ingest, request.cookies.get(cookie), result["chunks"], limiter=index_limiter
+                )
                 if token is not None:
                     response.set_cookie(
                         cookie,
@@ -275,8 +301,8 @@ async def query_knowledge_base(
             result = rag_engine.query(body.question, top_k=body.top_k)
         else:
             cookie, _ = _demo_cookie(request)
-            result = await run_in_threadpool(
-                demo_sessions.query, request.cookies.get(cookie), body.question, body.top_k
+            result = await to_thread.run_sync(
+                demo_sessions.query, request.cookies.get(cookie), body.question, body.top_k, limiter=index_limiter
             )
         return QueryResponse(**result, mode=mode)
     except RuntimeError as exc:
@@ -303,7 +329,7 @@ async def get_stats(
         stats = rag_engine.get_stats()
     else:
         cookie, _ = _demo_cookie(request)
-        stats = await run_in_threadpool(demo_sessions.get_stats, request.cookies.get(cookie))
+        stats = await to_thread.run_sync(demo_sessions.get_stats, request.cookies.get(cookie), limiter=index_limiter)
     return {**stats, "mode": mode}
 
 

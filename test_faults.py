@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from anyio import to_thread
 from fastapi.testclient import TestClient
 
 with (
@@ -62,9 +63,11 @@ class FaultTests(unittest.TestCase):
         release = threading.Event()
         process = main.doc_processor.process
 
+        released: list[bool] = []
+
         def slow(path: str, filename: str) -> dict:
             # Stands for a large or hostile file. Gives up by itself so a blocked server fails, not hangs.
-            release.wait(5)
+            released.append(release.wait(5))
             return process(path, filename)
 
         async def run() -> tuple[int, bool, int]:
@@ -79,6 +82,60 @@ class FaultTests(unittest.TestCase):
 
         with patch.object(main.doc_processor, "process", slow):
             self.assertEqual(asyncio.run(run()), (200, True, 200))
+        # False: nobody could release the reader, because it was holding up the event loop.
+        self.assertEqual(released, [True])
+
+    def test_a_waiting_upload_is_not_read_until_there_is_room_for_it(self) -> None:
+        release = threading.Event()
+        process = main.doc_processor.process
+        pulled: list[bool] = []
+        limit = getattr(main, "MAX_OPEN_UPLOADS", 8)
+
+        def slow(path: str, filename: str) -> dict:
+            release.wait(5)
+            return process(path, filename)
+
+        async def body():
+            pulled.append(True)
+            yield (
+                b'--x\r\nContent-Disposition: form-data; name="file"; filename="late.txt"\r\n'
+                b"Content-Type: text/plain\r\n\r\nThe late document.\r\n--x--\r\n"
+            )
+
+        async def run():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+                held = [asyncio.create_task(client.post("/upload", files=UPLOAD)) for _ in range(limit)]
+                await asyncio.sleep(0.3)
+                late = asyncio.create_task(
+                    client.post("/upload", content=body(), headers={"content-type": "multipart/form-data; boundary=x"})
+                )
+                await asyncio.sleep(0.3)
+                read_while_full = list(pulled)
+                release.set()
+                codes = [(await task).status_code for task in held]
+                return read_while_full, codes, (await late).status_code
+
+        with (
+            patch.object(main.doc_processor, "process", slow),
+            patch.dict(os.environ, {"DEMO_REQUESTS_PER_MINUTE": "1000"}),
+        ):
+            read_while_full, codes, late = asyncio.run(run())
+        self.assertEqual(read_while_full, [])
+        self.assertEqual((set(codes), late), ({200}, 200))
+
+    def test_calls_waiting_for_the_demo_index_hold_no_shared_thread(self) -> None:
+        async def run() -> tuple[int, set[int]]:
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+                with main.demo_sessions._lock:  # stands for a large document being indexed
+                    waiting = [asyncio.create_task(client.get("/stats")) for _ in range(30)]
+                    waiting.append(asyncio.create_task(client.post("/query", json={"question": "refund?"})))
+                    await asyncio.sleep(0.5)
+                    held = to_thread.current_default_thread_limiter().borrowed_tokens
+                return int(held), {(await task).status_code for task in waiting}
+
+        self.assertEqual(asyncio.run(run()), (0, {200}))
 
 
 if __name__ == "__main__":
