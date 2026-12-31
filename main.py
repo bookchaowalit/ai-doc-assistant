@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, current_time, move_on_after, to_thread
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from access import AccessMode, access_mode
 from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSessionStore
@@ -47,6 +47,8 @@ app = FastAPI(
 
 # An upload is held in memory and on disk while it waits to be read, so only a few are taken in at once.
 MAX_OPEN_UPLOADS = 8
+# A sender that stalls gives its place back after this long; 10 MB fits at about 1.5 Mbit/s.
+UPLOAD_SECONDS = 60
 upload_slots = CapacityLimiter(MAX_OPEN_UPLOADS)
 
 
@@ -61,7 +63,20 @@ class UploadGate:
             await self.app(scope, receive, send)
             return
         async with upload_slots:
-            await self.app(scope, receive, send)
+            deadline = current_time() + UPLOAD_SECONDS
+            whole = False
+
+            async def receive_in_time() -> Message:
+                nonlocal whole
+                if whole:  # the file is here; what is left to hear is that the sender hung up
+                    return await receive()
+                with move_on_after(deadline - current_time()):
+                    message = await receive()
+                    whole = not message.get("more_body", False)
+                    return message
+                raise HTTPException(status_code=408, detail="The upload took too long. Please try again.")
+
+            await self.app(scope, receive_in_time, send)
 
 
 app.add_middleware(UploadGate)

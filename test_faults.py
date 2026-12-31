@@ -124,6 +124,31 @@ class FaultTests(unittest.TestCase):
         self.assertEqual(read_while_full, [])
         self.assertEqual((set(codes), late), ({200}, 200))
 
+    def test_senders_that_stall_give_their_places_back(self) -> None:
+        never = asyncio.Event()
+
+        async def stalled():
+            yield b"--x\r\n"
+            await never.wait()
+
+        async def run() -> tuple[list[int], int]:
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+                kind = {"content-type": "multipart/form-data; boundary=x"}
+                stuck = [
+                    asyncio.create_task(client.post("/upload", content=stalled(), headers=kind))
+                    for _ in range(main.MAX_OPEN_UPLOADS)
+                ]
+                await asyncio.sleep(0.1)
+                late = await asyncio.wait_for(client.post("/upload", files=UPLOAD), 5)
+                return [(await task).status_code for task in stuck], late.status_code
+
+        with (
+            patch.object(main, "UPLOAD_SECONDS", 0.5),
+            patch.dict(os.environ, {"DEMO_REQUESTS_PER_MINUTE": "1000"}),
+        ):
+            self.assertEqual(asyncio.run(run()), ([408] * main.MAX_OPEN_UPLOADS, 200))
+
     def test_calls_waiting_for_the_demo_index_hold_no_shared_thread(self) -> None:
         async def run() -> tuple[int, set[int]]:
             transport = httpx.ASGITransport(app=main.app)
