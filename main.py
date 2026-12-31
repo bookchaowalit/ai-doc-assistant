@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from anyio import CapacityLimiter, current_time, move_on_after, to_thread
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from access import AccessMode, access_mode
 from demo_engine import DEMO_SESSION_SECONDS, DemoKnowledgeBaseFull, DemoSessionStore
@@ -43,6 +45,41 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# An upload is held in memory and on disk while it waits to be read, so only a few are taken in at once.
+MAX_OPEN_UPLOADS = 8
+# A sender that stalls gives its place back after this long; 10 MB fits at about 1.5 Mbit/s.
+UPLOAD_SECONDS = 60
+upload_slots = CapacityLimiter(MAX_OPEN_UPLOADS)
+
+
+class UploadGate:
+    """Leaves an upload's body unread until there is room for it, so the sender waits instead of the server."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/upload":
+            await self.app(scope, receive, send)
+            return
+        async with upload_slots:
+            deadline = current_time() + UPLOAD_SECONDS
+            whole = False
+
+            async def receive_in_time() -> Message:
+                nonlocal whole
+                if whole:  # the file is here; what is left to hear is that the sender hung up
+                    return await receive()
+                with move_on_after(deadline - current_time()):
+                    message = await receive()
+                    whole = not message.get("more_body", False)
+                    return message
+                raise HTTPException(status_code=408, detail="The upload took too long. Please try again.")
+
+            await self.app(scope, receive_in_time, send)
+
+
+app.add_middleware(UploadGate)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -56,6 +93,11 @@ doc_processor = DocumentProcessor()
 rag_engine = RAGEngine()
 demo_sessions = DemoSessionStore()
 limit_store = MemoryCounterStore()
+# One document at a time, so parsing never needs more memory than one document does.
+parse_limiter = CapacityLimiter(1)
+# The demo index serves one call at a time (it holds a lock). One thread for it, so that calls waiting
+# their turn wait on the event loop instead of filling the shared threads.
+index_limiter = CapacityLimiter(1)
 
 
 def reset_runtime_state() -> None:
@@ -193,11 +235,12 @@ async def upload_document(
             raise HTTPException(status_code=413, detail="Document exceeds the upload size limit")
 
         with tempfile.NamedTemporaryFile(mode="wb", prefix="ai-doc-", suffix=extension, delete=False) as temp_file:
+            temp_path = temp_file.name  # first, so a failed write (full disk) is cleaned up too
             temp_file.write(content)
-            temp_path = temp_file.name
 
         # Process document
-        result = doc_processor.process(temp_path, filename)
+        # Off the event loop: a large document must not stop health checks and other callers.
+        result = await to_thread.run_sync(doc_processor.process, temp_path, filename, limiter=parse_limiter)
         if not result["chunks"]:
             raise ValueError("No text found in the document")  # accepting it would leave an earlier version in use
 
@@ -206,7 +249,9 @@ async def upload_document(
             if mode == "live":
                 rag_engine.ingest_chunks(result["chunks"])
             else:
-                token = demo_sessions.ingest(request.cookies.get(cookie), result["chunks"])
+                token = await to_thread.run_sync(
+                    demo_sessions.ingest, request.cookies.get(cookie), result["chunks"], limiter=index_limiter
+                )
                 if token is not None:
                     response.set_cookie(
                         cookie,
@@ -271,7 +316,9 @@ async def query_knowledge_base(
             result = rag_engine.query(body.question, top_k=body.top_k)
         else:
             cookie, _ = _demo_cookie(request)
-            result = demo_sessions.query(request.cookies.get(cookie), body.question, body.top_k)
+            result = await to_thread.run_sync(
+                demo_sessions.query, request.cookies.get(cookie), body.question, body.top_k, limiter=index_limiter
+            )
         return QueryResponse(**result, mode=mode)
     except RuntimeError as exc:
         if "OPENAI_API_KEY is not set" in str(exc):
@@ -297,7 +344,7 @@ async def get_stats(
         stats = rag_engine.get_stats()
     else:
         cookie, _ = _demo_cookie(request)
-        stats = demo_sessions.get_stats(request.cookies.get(cookie))
+        stats = await to_thread.run_sync(demo_sessions.get_stats, request.cookies.get(cookie), limiter=index_limiter)
     return {**stats, "mode": mode}
 
 

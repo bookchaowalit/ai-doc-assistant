@@ -28,6 +28,16 @@ DOC_ASSISTANT_ALLOW_LOOPBACK_HTTP=1 uv run uvicorn main:app --port 8000
 3. After provider approval under DEC-AIDOC-004, set the live variables below in the shell or a
    local `.env` (never commit it).
 
+## Deeper tests
+
+Property tests (Hypothesis, derandomized) and fault tests run with the other tests
+(`test_properties.py`, `test_faults.py`). Two more are run by hand, on this machine only:
+
+```bash
+uv run python scripts/load.py   # 2 minutes of load on a local demo server; fails past its limits
+python3 scripts/mutation.py     # mutation testing of the spend limits and the access gate
+```
+
 ## Reviewer walkthrough
 
 A short tour in demo mode: no provider key, no AI provider call.
