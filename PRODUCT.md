@@ -53,7 +53,7 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
 - **Keys:** read from the environment only, never logged; no key-shaped string in the git history
   (checked 2026-10-22; only the `.env.example` placeholder).
 - **Eval status:** gap: there is no eval set and no answer-quality threshold. Tests check the
-  gate, limits, demo retrieval on the two bundled sample documents, contracts and the prompt
+  gate, limits, demo retrieval on the bundled sample documents, contracts and the prompt
   boundary, with the provider mocked.
 
 ## Limits
@@ -62,8 +62,9 @@ See `README.md` ("Quick Start"). With no variables set the app runs in demo mode
   daily counters persist on the same writable local SQLite volume across process restarts.
 - One shared live knowledge base: every token holder sees every live upload (no tenants, no
   per-user access control).
-- Demo retrieval is lexical, not semantic: paraphrases often return "not found". Its cut-off was
-  tuned on the two bundled samples only.
+- Demo retrieval is lexical, not semantic: paraphrases often return "not found", and a
+  question that only shares words with a document can get a passage that does not answer it. Its
+  cut-off was tuned on `company-policy.txt` and `thai-legal-contract.txt` only.
 - The web UI sends no token, so in a browser the app is always in demo mode.
 - Rate limiting keys on the connecting IP; behind a proxy all callers may share one bucket.
 

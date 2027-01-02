@@ -1,5 +1,7 @@
 # RAG-as-a-Service Demo
 
+> **เดโมในเครื่อง (local demo):** งานทดลองที่รันบนเครื่องของผู้ลองเท่านั้น ยังไม่เคยเผยแพร่เป็นบริการ
+
 A demo FastAPI app: upload PDF/DOCX/TXT documents, then ask questions (Thai or English) and get
 answers that cite the source chunks. Lab project: not deployed, no live URL. See `PRODUCT.md`
 for what works today and its limits.
@@ -57,6 +59,39 @@ the quoted passage; the others are the next closest chunks. To check the answer,
 with item 2.3 (`ลาพักร้อน`) of the handbook. [`test_demo_engine.py`](test_demo_engine.py) asks this same
 question and checks that the first source is `company-policy.txt`.
 
+### Try the Thai synthetic documents
+
+Two short Thai documents, written for this demo and not taken from any real company:
+[`equipment-loan.txt`](sample-documents/thai-demo/equipment-loan.txt) (borrowing office equipment) and
+[`travel-expense.txt`](sample-documents/thai-demo/travel-expense.txt) (travel expense claims).
+
+1. Start the server as in "Quick Start". If it is already running, restart it, so that no earlier
+   upload can answer the questions below.
+2. Open `http://localhost:8000` and upload both files from `sample-documents/thai-demo/`, one at a time.
+3. Ask the questions below and open the **sources** line under each answer.
+
+**Answered, with a source.** The quoted passage contains the expected text, and `[1]` is the source shown.
+
+| Question | Expected text in the quote | Source `[1]` |
+|---|---|---|
+| `ยืมโน้ตบุ๊กได้กี่วัน` | `ยืมโน้ตบุ๊กได้ครั้งละไม่เกิน 14 วัน` | `equipment-loan.txt (chunk 0)` |
+| `คืนอุปกรณ์ช้าจะเป็นอย่างไร` | `จะงดสิทธิ์ยืมอุปกรณ์ 30 วัน` | `equipment-loan.txt (chunk 1)` |
+| `เบิกค่าที่พักต่างจังหวัดได้คืนละเท่าไหร่` | `ไม่เกิน 1,400 บาทต่อคืน` | `travel-expense.txt (chunk 0)` |
+| `ต้องส่งใบเสร็จภายในกี่วัน` | `ภายใน 15 วันหลังกลับจากเดินทาง` | `travel-expense.txt (chunk 1)` |
+
+**Not enough information.** The documents do not cover these, so the answer is "ไม่พบข้อมูลที่เกี่ยวข้องในเอกสารที่อัปโหลด"
+with no sources.
+
+- `โบนัสประจำปีได้กี่เดือน`
+- `รหัสผ่าน Wi-Fi คืออะไร`
+- `เมนูอาหารกลางวันมีอะไรบ้าง`
+
+**Where this breaks.** `เบิกค่าตั๋วเครื่องบินได้เท่าไหร่` (air tickets) is not covered either, but it shares
+words with the travel rules, so demo mode quotes that passage instead of saying "not found". A quote
+with a source shows where the text came from, not that it answers the question.
+
+[`test_demo_engine.py`](test_demo_engine.py) runs every question in this section.
+
 ### How a document becomes a cited answer
 
 | Step | What happens | Source |
@@ -78,7 +113,8 @@ question and checks that the first source is `company-policy.txt`.
 - Scanned PDFs are not supported (no OCR), DOCX tables are not read, and TXT files must be UTF-8.
 - Files are limited to 10 MiB and questions to 2,000 characters.
 - Indexes are in memory: a demo session expires after an hour, and a restart clears everything.
-- Live mode accepts only the bundled documents and fixed questions (see "Live evaluation inputs").
+- Demo mode can quote a passage that shares words with the question but does not answer it.
+- Live mode accepts only two of the bundled documents and fixed questions (see "Live evaluation inputs").
 
 ## Access and spend control
 

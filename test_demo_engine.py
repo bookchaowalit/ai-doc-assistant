@@ -62,6 +62,54 @@ class DemoEngineTests(unittest.TestCase):
         self.assertEqual(engine.total_chunks, 0)
 
 
+class ThaiDemoDocumentTests(unittest.TestCase):
+    """The questions in the README section "Try the Thai synthetic documents"."""
+
+    engine: DemoRAGEngine
+    readme: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = DemoRAGEngine()
+        processor = DocumentProcessor()
+        for name in ("equipment-loan.txt", "travel-expense.txt"):
+            cls.engine.ingest_chunks(processor.process(os.path.join(SAMPLES, "thai-demo", name), name)["chunks"])
+        with open(os.path.join(os.path.dirname(__file__), "README.md"), encoding="utf-8") as f:
+            cls.readme = f.read()
+
+    def test_covered_questions_quote_the_expected_text_and_source(self) -> None:
+        for question, expected, source, chunk_id in (
+            ("ยืมโน้ตบุ๊กได้กี่วัน", "ยืมโน้ตบุ๊กได้ครั้งละไม่เกิน 14 วัน", "equipment-loan.txt", 0),
+            ("คืนอุปกรณ์ช้าจะเป็นอย่างไร", "จะงดสิทธิ์ยืมอุปกรณ์ 30 วัน", "equipment-loan.txt", 1),
+            ("เบิกค่าที่พักต่างจังหวัดได้คืนละเท่าไหร่", "ไม่เกิน 1,400 บาทต่อคืน", "travel-expense.txt", 0),
+            ("ต้องส่งใบเสร็จภายในกี่วัน", "ภายใน 15 วันหลังกลับจากเดินทาง", "travel-expense.txt", 1),
+        ):
+            with self.subTest(question):
+                self.assertIn(f"| `{question}` | `{expected}` | `{source} (chunk {chunk_id})` |", self.readme)
+                result = self.engine.query(question)
+                self.assertTrue(result["grounded"])
+                self.assertIn(expected, result["answer"])
+                first = result["sources"][0]
+                self.assertEqual((first["source"], first["chunk_id"]), (source, chunk_id))
+
+    def test_uncovered_questions_are_not_found(self) -> None:
+        for question in ("โบนัสประจำปีได้กี่เดือน", "รหัสผ่าน Wi-Fi คืออะไร", "เมนูอาหารกลางวันมีอะไรบ้าง"):
+            with self.subTest(question):
+                self.assertIn(f"- `{question}`", self.readme)
+                result = self.engine.query(question)
+                self.assertFalse(result["grounded"])
+                self.assertEqual(result["answer"], NOT_FOUND_MESSAGE)
+                self.assertEqual(result["sources"], [])
+
+    def test_known_limit_shared_words_can_quote_a_passage_that_does_not_answer(self) -> None:
+        question = "เบิกค่าตั๋วเครื่องบินได้เท่าไหร่"
+        self.assertIn(f"`{question}`", self.readme)
+        result = self.engine.query(question)
+        self.assertTrue(result["grounded"])
+        self.assertEqual(result["sources"][0]["source"], "travel-expense.txt")
+        self.assertNotIn("เครื่องบิน", result["answer"])
+
+
 class DemoSessionStoreTests(unittest.TestCase):
     @staticmethod
     def chunk(name: str) -> dict:
